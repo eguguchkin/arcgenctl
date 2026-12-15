@@ -1,0 +1,60 @@
+# notes.md — журнал и знания
+
+`bench.md` — только цифры (наши замеры + внешние эталонные). Сырые артефакты — `bench/` (workflow JSON, история прогонов, лог pull), картинки — `out/`. Правило памяти и инфраструктура — `AGENTS.md`.
+
+## Журнал
+
+### Этап sd.cpp (закрыт 2026-12-15)
+Ранние прогоны: Z-Image-Turbo 6B, эксперимент Q6/Q4, сравнение SYCL/Vulkan, FA — цифры в bench.md.
+Итог этапа: лучший конфиг sd.cpp = **Vulkan+FA-on, 8.2 с/шаг / 85.1 с total** (1024² turbo Q6).
+Движок sd.cpp удалён целиком (контейнеры, образы, клон `/workspace/sd-server`); хост-файлы `~/sd.cpp/` — архив, GGUF-веса (turbo Q6/Q4, TE Q8) пригодятся для ComfyUI-GGUF-XPU, не удалять без спроса.
+
+### Эксперимент «llm-scaler-omni» (выполнен 2026-12-15)
+1. **Шаг 1.** Поднят официальный `intel/llm-scaler-omni:0.2.0-b3` (ComfyUI-XPU, headless API 8188), веса turbo int8 + qwen3vl int8 + VAE bf16. Бенчмарк по протоколу паритета с sd.cpp: cold 53.52 с, steady **8.24 с** → **10.3× быстрее sd.cpp** (85.1 с). Внешний эталон lygsam75 (0.64 с/шаг) подтверждается порядком величины.
+2. **Шаг 2.** Turbo-нода ComfyUI-ARC-BMG-XPU-Turbo — не установлена (вердикт в Знаниях), функциональность уже встроена в образ.
+3. **Итог:** победитель llm-scaler-omni. Рабочий пайплайн: `POST /prompt` с `bench/workflow_omni.json` (сид меняется в ноде 6); картинки `out/qwen21turbo_int8_omni_seed2006121{5,6}*.png`.
+
+### Edit-тест (2026-12-15, работает)
+Референс `morris_girl_00001_.png` (1024², T2I-прогон 10.53 с) + инструкция «красный шарф» → **20.39 с**. Шарф вписан в моррисовскую стилистику, композиция/фон/детали сохранены (`out/morris_scarf_edit_seed20061218.png`). Граф `bench/workflow_omni_edit.json`.
+
+### Обвязка genctl (2026-12-15, работает)
+UX-паритет с соседним genctl (TheNoise/Strix Halo): тот же набор команд (`start/stop/status/profiles/pull/logs/watch/gen/edit/mesh/video/ui/doctor/uninstall`). Структура как у genctl: диспетчер + `core/` + `profiles/`; канон `.env`; результаты `.data/output/` (папка `out/` — только артефакты экспериментов агента); состояние `.data/`. Автостарта нет (обвязка в OCBOX без systemd хоста) — старт всегда явный.
+Живые проверки: статические `tests/run_checks.sh` (7/7); `profiles/status/ui/doctor/pull` — ok; `gen` — лиса 1.5M (исполнение ~9.5 с, свежий encode+8 шагов), повтор с тем же сидом — из нодового кэша (0.13 с); `edit` — «луна в отражении пруда» по референсу morris_girl (исполнение ~19.7 с, результат `out/genctl_test_edit.png`); полный цикл `stop → start` — пересоздание контейнера + health + smoke 55 с (холодная перезагрузка весов), 1m33s total; `status --json` — profile/container/api/queue.
+Баги, найденные и исправленные при отладке (см. Знания): двойной URL в `api_call`, BusyBox `date +%3N`, autogrow-ключ, stdin-транспорт файлов в probe.
+
+### Второй профиль qwen21-base-int8 (2026-12-15, работает)
+Базовый (не-турбо) чекпойнт той же архитектуры: `qwen_image_2.1_int8_convrot.safetensors` (7.26 GB), рецепт — официальный из `Comfy-Org/workflow_templates/benchmarks/image_qwen_image_2_1_t2i.json`: **25 шагов, cfg 1.0, euler, simple**. TE/VAE те же; footprint VRAM тот же ~16.1 GiB.
+Замеры (1024²): cold smoke 74 с (та же перезагрузка весов + 25 шагов); steady gen **28 с** (~0.96 с/шаг — как у turbo ~1.0 с/шаг, медленнее только числом шагов); edit 47 с (edit работает на базе ✓). Замеры — через обвязку (wall с опросом), артефакты `.data/output/base_*.png`.
+Активный профиль на момент конца сессии: `qwen21-int8` (вернулись на турбо через авто-переключение); переключение обратно на базу — `genctl start qwen21-base-int8`.
+АUTO-SWITCH в `start`: если стек жив с другим профилем — тихий stop + полный start (проверено: base → turbo, 55 с smoke); перезапуск того же профиля — явный отказ «уже запущен» (защита resident-весов от случайного обнуления).
+
+## Знания и выводы
+
+**Почему ggml отстаёт (XMX).**
+- В upstream ggml-sycl XMX/DPAS есть только во flash-attention (`fattn-dpas.cpp`); основные matmul-ядра generic.
+- oneDNN (Intel-ядра с XMX-JIT) в сборке sd.cpp был активен — быстрее не стало.
+- Стабильного публичного XMX-патча для sd.cpp нет; работа идёт в llama.cpp upstream с неоднозначными результатами (XMX-ESIMD иногда −35% на B70, MMQ на Battlemage виснет).
+- PyTorch-XPU/oneDNN-Graph использует XMX полноценно — отсюда ~10× отрыв ComfyUI-стека.
+
+**Flash-attention.** Включать нельзя «угадывать»: на Vulkan FA ускоряет (8.2 с/шаг — лучший конфиг sd.cpp), на SYCL замедляет на 55%. Авто-проб меряет малую форму внимания и на обоих бэкендах выбирает off — на Vulkan он ошибается, правду показывает только живой прогон.
+
+**Квантование.** На 7B-турбо Q4_K_M не быстрее Q6_K (деквантование дороже экономии трафика), качество паритет. Q6 — дефолт; Q4 — для VRAM-запаса (2048² и т.п.).
+
+**Бэкенды ggml.** Vulkan быстрее SYCL на B60 (общая скорость 1.6×, VAE tiled 2.7×). Причина отставания ggml в целом — XMX (выше); PyTorch-стек снимает её полностью.
+
+**Turbo-нода (вердикт: неприменима).** `ComfyUI-ARC-BMG-XPU-Turbo` (XL233QAQ) — установщик Windows-only (колёса omni_xpu_kernel wildersa = win_amd64, torch 2.13 Windows portable), на Linux-образ не ставится. Суть ноды — включить нативный int8 на XPU (обход `supports_int8_compute()` → False) + handwritten SYCL/DPAS-ядра; в omni-образе это уже встроено и активно: лог старта `[OmniXPU] omni_xpu_kernel 0.2.0b3+torch214.bmg — available: sdp, norm, rotary, linear_fp8, int8, layout`, адаптеры `h3_te_int8_cr_adapter: applied`, comfy-kitchen даёт int8_linear / mm_int8 / dequantize_int8_convrot_weight / sol_attn. Заявленные «4×» мерялись против голого Windows ComfyUI без Intel-ядер; для Qwen-2.1 гейт int8 даёт ≈0% прироста даже у lygsam75 (§3.2 их доков).
+
+**Лимит роста.** ~20% утилизации GPU при сэмплинге — узкое место в ядрах int8_linear на этой форме задачи, не память (16.1 ГиБ resident, запас 7 ГиБ). Следующие кратные ускорения — только новые версии omni_xpu_kernel от Intel.
+
+**API-примы ComfyUI (проверены на живом сервере).**
+- Autogrow-входы v3-нод через старый `POST /prompt` передаются ключом-путём `images.image_1` (не `image_1`!) — сервер группирует их в `{"images": {...}}`; иначе TypeError (`unexpected keyword argument`).
+- Edit-механика 2.1: `TextEncodeQwenImage21` с `vae` + референсом → VL-токены (qwen3vl) + `reference_latents` (16-ch) в DiT; выходной latent создаётся размером референса — другое разрешение = уплывание edit.
+- Тот же граф + тот же сид → нодовый кэш (0.00 с): для нового прогона менять сид.
+- `QwenImageTextToImageApi` — облачный API, не локальный; шаблонов 2.1 в образе нет, ноды нативные (`TextEncodeQwenImage21`, `QwenImage21Cache`).
+- Примы для HTTP-обвязок поверх podman (уроки отладки genctl): curl не должен получать два URL в одном вызове — качает оба тела подряд, JSON-парсинг ломается молча; файлы для POST/upload передавать через stdin probe (`podman exec -i`, `--data-binary @-`, `-F image=@-`); BusyBox `date +%3N` не поддерживается — таймеры на `date +%s`; `podman logs --since 1m` работает с хоста, но remote-клиент 4.9.3 возвращает пусто — в обвязке использовать `--tail`.
+
+**Z-Image (урок).** VAE untiled на 1024² в ggml-SYCL непрактичен: int32-переполнение IM2COL (крэш), патч `-fno-sycl-id-queries-fit-in-int` убирает крэш, но декод висит >6 мин — tiled обязателен.
+
+**Turbo vs база (два чекпойнта одной архитектуры).** Turbo — дистиллят на несколько шагов: 8 шагов, cfg 1.0, euler; базовый Qwen-Image 2.1 — исходная модель, 25+ шагов с guidance (cfg > 1). Архитектура и объём совпадают (DiT ~7B), footprint в VRAM одинаковый; отличаются веса (дистилляция меняет их) и, следовательно, скорость/качество: turbo ~3× быстрее по числу шагов, база даёт более тонкую детализацию за счёт итераций. Локально гонялся только turbo int8; база — только во внешних замерах lygsam75 (25 шагов). Файлы разные: наш `qwen_image_2.1_turbo_int8_convrot.safetensors` (6.92 GiB), базовый int8 лежал бы рядом в том же репо Comfy-Org/Qwen-Image-2.1.
+
+**Инцидент «arcint» (отзыв).** В ранних сводках фигурировала «arcint-сборка (патченные XMX-ядра), 0.48/2.14 с/шаг, gap 3.6–5×». Проверка: сборки в окружении нет, пользователь её не делал, на диске слово не встречается, интернет не подтверждает. **Числа отозваны как несуществующие** (конфабуляция в сжатой сводке сессии). Урок: secondhand-цифры всегда помечать явно.

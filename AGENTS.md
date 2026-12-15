@@ -1,0 +1,47 @@
+# intel-qwen-image — Qwen-Image 2.1 на Intel Arc Pro B60 (24GB)
+
+Цель: самый быстрый движок генерации Qwen-Image 2.1 на B60 под Linux, только API (UI не нужен).
+Предыдущий движок sd.cpp удалён (хост-файлы `~/sd.cpp/` сохранены как архив).
+Базовый замер sd.cpp для сравнения: **Vulkan+FA 8.2 с/шаг, 85 с на 1024² turbo Q6** (в этой сессии, см. bench/).
+
+## План эксперимента (ВЫПОЛНЕН 2026-12-15)
+1. ✅ Официальный образ `llm-scaler-omni:0.2.0-b3` → бенчмарк: cold 53.52 с, **steady 8.24 с** (1024², turbo int8).
+2. ✅ Turbo-нода: Windows-only, не ставится; её функциональность (omni_xpu_kernel + int8-адаптеры) уже встроена в образ и активна — шаг закрыт без установки.
+3. ✅ Итог: **llm-scaler-omni — победитель, 10.3× быстрее sd.cpp** (85.1 с → 8.24 с). Цифры — `bench.md`, журнал и выводы — `notes.md`.
+
+## Бенчмарк-протокол (паритет с sd.cpp-замером)
+- Сид `20061215`, промпт: `a lone lighthouse on a rocky coast at sunset, cinematic photograph, warm golden light, gentle waves, a weathered wooden sign in the foreground reading "LIGHTHOUSE"`.
+- 1024×1024, turbo 8 шагов, cfg 1.0, euler.
+- Метрики: с/шаг сэмплинга, VAE-декод, total; steady state = второй прогон с тем же промптом (кэш/загрузка вычтен).
+- Артефакты: `bench/` (задания, PNG, логи).
+
+## Правило памяти (задано пользователем)
+- Строго один движок и одна модель в VRAM одновременно: не запускать два движка/две модели параллельно, чтобы памяти хватало гарантированно.
+- Перед запуском нового движка — убедиться, что предыдущий остановлен (`podman ps`).
+- Turbo-нода в шаге 3 — не второй движок (она внутри того же ComfyUI), это допустимо.
+
+## Инфраструктура
+- Podman remote (CONTAINER_HOST в env); свои контейнеры `ocbox-*`; probe `ocbox-sd-probe` (alpine+curl, host net).
+- Хост-веса `/home/che/qwen-image/models/`:
+  - `diffusion_models/qwen_image_2.1_turbo_int8_convrot.safetensors` (int8, ~6.8 ГБ)
+  - `text_encoders/qwen3vl_8b_int8_convrot.safetensors` (8.7 ГБ, прямой encode без prompt-enhancement)
+  - `vae/qwen_image_2.1_vae_bf16.safetensors` (0.68 ГБ, скопирован из ~/sd.cpp/models/vae)
+- GGUF-веса лежат в `~/sd.cpp/models/` (turbo Q6/Q4, TE Q8) — не удалять без спроса; пригодятся для ComfyUI-GGUF-XPU.
+- Запуск ComfyUI (из доков Intel, порт 8188, headless API):
+  `podman run -d --name ocbox-comfyui --device /dev/dri --network host -v /home/che/qwen-image/models:/models/host:ro -v /home/che/qwen-image/input:/data/input -v /home/che/qwen-image/output:/data/output -v /home/che/qwen-image/user:/data/user --workdir /llm/ComfyUI intel/llm-scaler-omni:0.2.0-b3 python main.py --extra-model-paths-config /llm/configs/comfyui_host_models.yaml --input-directory /data/input --output-directory /data/output --user-directory /data/user`
+- Результаты генерации складывать в `out/` проекта (PNG + имена с конфигом).
+- API: `POST /prompt` (workflow JSON) + WebSocket-прогресс; UI не открываем.
+
+## Обвязка genctl (UX-паритет с genctl/TheNoise-стеком)
+- Команды как у genctl: `start <profile>` · `stop` · `status [--json]` · `profiles` · `pull` · `logs [-f -n]` · `watch` · `gen "..."` · `edit img.png "..."` · `mesh/video` (отказ — image-only) · `ui` · `doctor` · `uninstall [--purge-models --purge-image --yes]`.
+- Профили: `qwen21-int8` (turbo, 8 шагов, дефолт) и `qwen21-base-int8` (база, 25 шагов, quality — официальный рецепт Comfy-Org); переключение = `start <profile>` (живой стек с другим профилем останавливается сам, тот же профиль — явный stop+start); канон активного профиля — `.env`; результаты — `.data/output/` (конвенция genctl; `out/` — только артефакты экспериментов агента, genctl туда не пишет); самопроверка — `tests/run_checks.sh` (статическая), живые прогоны — журнал в notes.md.
+- Реализация: `genctl` (диспетчер) + `core/{common,profiles,container,commands}.sh` + `core/py/qwen_wf.py` (билдеры workflow). Весь HTTP — через probe-контейнер (host net); файлы (тело POST, upload картинки) — через stdin probe. Графы: BasicScheduler(simple) — канонический шедул (проверен визуально на паритет качества с пресетом), edit — `images.image_1` + `resolution 0`.
+- Отличия от genctl: автостарта нет — обвязка живёт в OCBOX-контейнере и работает с podman через remote-сокет, доступа к systemd хоста нет, поэтому старт всегда явный (на хосте автостарт делается systemd user unit / Quadlet — могу добавить по запросу); watch — поток-режим (у ComfyUI нет /jobs).
+
+## Клоны для чтения кода (/workspace/)
+ComfyUI · llm-scaler (omni/, omni_xpu_kernel) · ComfyUI-ARC-BMG-XPU-Turbo · comfy-kitchen-xpu · pytorch · intel-arc-local-ai.
+Эталонные замеры: `/workspace/intel-arc-local-ai/docs/comfyui-capability.en.md` — **B60: 0.64 с/шаг (int8, 1280×720, 25 шагов), steady 18.1 с**, Qwen-2.1 int8 16.1 GiB resident, 0 offload.
+
+## Уроки сессии (носится с собой)
+- Непроверенные чужие цифры помечать как secondhand, не как замеры (инцидент «arcint 4×» — цифра оказалась несуществующей).
+- XMX-путь: в ggml-SYCL не работает толком; PyTorch-XPU/oneDNN — работает (отсюда 10×+).

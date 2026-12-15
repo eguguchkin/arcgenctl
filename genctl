@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2034,SC1091
+# SC2034 — globals consumed by sourced modules (dynamic scoping);
+# SC1091 — sources with a variable CORE_DIR path.
+# === USAGE-BEGIN ===
+# genctl — управление стеком генерации Qwen-Image-2.1 Turbo INT8 на Intel Arc B60.
+# Тот же набор команд, что у genctl (TheNoise/Strix Halo), но движок — prebuilt
+# образ intel/llm-scaler-omni (ComfyUI-XPU, API-only) через podman.
+# Клон = стек: genctl + core/ + profiles/ — код; .env — канон активного профиля;
+# .data/ — machine state: output/ (результаты gen/edit/smoke), logs/ (журнал обвязки).
+# out/ проекта — артефакты экспериментов агента, к genctl отношения не имеет.
+#
+# Профили: qwen21-int8 (Turbo, 8 шагов — дефолт) и qwen21-base-int8 (Base, 25
+# шагов, quality). Переключение = явный stop + start <profile>; mesh/video — отказ.
+#
+# Commands:
+#   start <profile> [--port N] [--bind A] [--no-autostart] [--yes] [--hf-token T]
+#                    — preflight → веса → pinned-образ → контейнер → health →
+#                      smoke → канон в .env (автостарта нет — podman-remote;
+#                      --no-autostart/--yes приняты для совместимости CLI).
+#                      Если стек жив с ДРУГИМ профилем — авто-переключение
+#                      (stop + start); перезапуск того же профиля — явный stop+start
+#   stop             — чистый останов контейнера
+#   status [--json]  — жив? профиль? очередь; --json — одна JSON-строка
+#   profiles         — таблица профилей: id, вес, VRAM-gate, описание
+#   pull <profile> [--hf-token T]
+#                    — добор отсутствующих весов (HF, идемпотентно, -C -)
+#                      + проверка pinned-образа
+#   logs [-f] [-n N] — логи контейнера движка
+#   watch [--interval N]
+#                    — поток-дашборд: container/api/queue/последние тайминги
+#                      (упрощён против TUI genctl — у движка нет /jobs)
+#   gen "prompt" [--profile P] [--out F] [--steps N] [--seed N] [--size WxH]
+#                    — одна картинка через живой сервер (сам не стартует;
+#                      turbo-рецепт 8 шагов cfg 1.0 пришит в профиль)
+#   edit <image> "instruction" [--profile P] [--out F] [--steps N] [--seed N]
+#                    — правка по референсу (png/jpg/webp); размер вывода = размер
+#                      референса; edit-механика Qwen-2.1 (VL-токены + ref-latent)
+#   mesh <image>     — отказ: профиль image-only (gen+edit)
+#   video "prompt"   — отказ: профиль image-only (gen+edit)
+#   ui               — URL web-UI (UI встроен в движок; проект API-only)
+#   doctor           — среда: podman/образ/probe/GPU/веса/api/канон
+#   uninstall [--purge-models] [--purge-image] [--yes]
+#                    — снять контейнер и канон; --purge-image удалит образ,
+#                      --purge-models удалит веса с хоста (нужен --yes);
+#                      clone, out/, bench/ остаются
+#
+# Память: строго один движок/контейнер — правило проекта (AGENTS.md).
+# === USAGE-END ===
+set -euo pipefail
+
+# ── layout: клон = стек; состояние в .data; результаты в out/ ──
+SELF="$(readlink -f "$0")"
+STACK_DIR="${GENCTL_DIR:-$(dirname "$SELF")}" # env-хук для тестов
+CORE_DIR="$STACK_DIR/core"
+PROFILES_DIR="$STACK_DIR/profiles"
+DATA_DIR="${GENCTL_DATA_DIR:-$STACK_DIR/.data}"
+OUTPUT_DIR="${GENCTL_OUTPUT_DIR:-$STACK_DIR/.data/output}" # результаты gen/edit/smoke (конвенция genctl)
+LOG_DIR="$DATA_DIR/logs"
+CANON_ENV="${GENCTL_CANON:-$STACK_DIR/.env}"
+
+PODMAN="${GENCTL_PODMAN:-podman}"
+command -v "$PODMAN" >/dev/null 2>&1 || PODMAN="$HOME/.local/bin/podman"
+
+mkdir -p "$DATA_DIR" "$LOG_DIR" "$OUTPUT_DIR"
+
+source "$CORE_DIR/common.sh"
+source "$CORE_DIR/profiles.sh"
+source "$CORE_DIR/container.sh"
+source "$CORE_DIR/commands.sh"
+
+cmd="${1:-}"
+if [ -z "$cmd" ]; then
+  sed -n '/^# === USAGE-BEGIN ===$/,/^# === USAGE-END ===$/p' "$SELF" | sed '1d;$d; s/^# \?//'
+  exit 0
+fi
+
+case "$cmd" in
+start | stop | status | profiles | pull | logs | watch | gen | edit | mesh | video | ui | doctor | uninstall) ;;
+*)
+  echo "unknown command '$cmd'. Commands: start <profile> | stop | status [--json] | profiles | pull <profile> | logs | watch | gen \"prompt\" | edit <image> \"instruction\" | mesh <image> | video \"prompt\" | ui | doctor | uninstall" >&2
+  exit 1
+  ;;
+esac
+shift
+"cmd_$cmd" "$@"

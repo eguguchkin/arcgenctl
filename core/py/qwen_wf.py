@@ -1,0 +1,84 @@
+#!/usr/bin/env python3
+"""Workflow builders for genctl — ComfyUI POST /prompt bodies (Qwen-Image 2.1 turbo int8).
+
+gen:  UNETLoader → QwenImage21Cache → CLIPLoader → TextEncodeQwenImage21 →
+      RandomNoise/CFGGuider/KSamplerSelect/BasicScheduler → SamplerCustomAdvanced →
+      VAEDecode → SaveImage. Latent: узел encode (квадрат) или LatentUpscale-нулей
+      (неквадрат) — пустой латент это нули, апскейл нулей остаётся нулями.
+edit: то же + LoadImage (загружен через /upload/image) → reference_latents; латент
+      создаётся размером референса (resolution=0 — референс в своём размере).
+"""
+import argparse
+import json
+
+DIT = "qwen_image_2.1_turbo_int8_convrot.safetensors"
+TE = "qwen3vl_8b_int8_convrot.safetensors"
+VAE = "qwen_image_2.1_vae_bf16.safetensors"
+
+
+def _base(args):
+    return {
+        "1": {"class_type": "UNETLoader", "inputs": {"unet_name": DIT, "weight_dtype": "default"}},
+        "2": {"class_type": "QwenImage21Cache", "inputs": {"model": ["1", 0], "device": "auto", "dtype": "default"}},
+        "3": {"class_type": "CLIPLoader", "inputs": {"clip_name": TE, "type": "qwen_image"}},
+        "5": {"class_type": "VAELoader", "inputs": {"vae_name": VAE}},
+        "6": {"class_type": "RandomNoise", "inputs": {"noise_seed": int(args.seed)}},
+        "7": {"class_type": "CFGGuider", "inputs": {"model": ["2", 0], "positive": None, "negative": None, "cfg": float(args.cfg)}},
+        "8": {"class_type": "KSamplerSelect", "inputs": {"sampler_name": "euler"}},
+        "9": {"class_type": "BasicScheduler", "inputs": {"model": ["2", 0], "scheduler": "simple", "steps": int(args.steps), "denoise": 1.0}},
+        "11": {"class_type": "SamplerCustomAdvanced", "inputs": {"noise": ["6", 0], "guider": ["7", 0], "sampler": ["8", 0], "sigmas": ["9", 0], "latent_image": None}},
+        "12": {"class_type": "VAEDecode", "inputs": {"samples": ["11", 0], "vae": ["5", 0]}},
+        "13": {"class_type": "SaveImage", "inputs": {"images": ["12", 0], "filename_prefix": args.prefix}},
+    }
+
+
+def _res(w, h):
+    return max(32, round(((w * h) ** 0.5) / 32) * 32)
+
+
+def build_gen(args):
+    wf = _base(args)
+    wf["4"] = {"class_type": "TextEncodeQwenImage21", "inputs": {
+        "clip": ["3", 0], "prompt": args.prompt, "negative_prompt": "", "resolution": _res(args.w, args.h)}}
+    wf["7"]["inputs"]["positive"] = ["4", 0]
+    wf["7"]["inputs"]["negative"] = ["4", 1]
+    latent = ["4", 2]  # квадрат _res×_res; при w==h это ровно w//16×h//16
+    if args.w != args.h:
+        wf["10"] = {"class_type": "LatentUpscale", "inputs": {
+            "samples": ["4", 2], "upscale_method": "nearest-exact",
+            "width": args.w // 16, "height": args.h // 16, "crop": "disabled"}}
+        latent = ["10", 0]
+    wf["11"]["inputs"]["latent_image"] = latent
+    return wf
+
+
+def build_edit(args):
+    wf = _base(args)
+    wf["0"] = {"class_type": "LoadImage", "inputs": {"image": args.image}}
+    wf["4"] = {"class_type": "TextEncodeQwenImage21", "inputs": {
+        "clip": ["3", 0], "vae": ["5", 0], "prompt": args.prompt, "negative_prompt": "",
+        "resolution": 0, "images.image_1": ["0", 0]}}
+    wf["7"]["inputs"]["positive"] = ["4", 0]
+    wf["7"]["inputs"]["negative"] = ["4", 1]
+    wf["11"]["inputs"]["latent_image"] = ["4", 2]
+    return wf
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("kind", choices=["gen", "edit"])
+    p.add_argument("--prompt", required=True)
+    p.add_argument("--seed", type=int, required=True)
+    p.add_argument("--steps", type=int, default=8)
+    p.add_argument("--cfg", type=float, default=1.0)
+    p.add_argument("--prefix", default="genctl/gen")
+    p.add_argument("--w", type=int, default=1024)
+    p.add_argument("--h", type=int, default=1024)
+    p.add_argument("--image", default="")
+    a = p.parse_args()
+    wf = build_gen(a) if a.kind == "gen" else build_edit(a)
+    print(json.dumps({"prompt": wf, "client_id": "genctl"}))
+
+
+if __name__ == "__main__":
+    main()

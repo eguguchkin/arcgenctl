@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# Мини-самопроверка обвязки: синтаксис, usage, таблица профилей, валидность JSON
+# workflow-билдера. Живой прогон стэка — руками (start/gen/edit см. notes.md).
+set -uo pipefail
+cd "$(dirname "$0")/.."
+fail=0
+step() { printf '%s... ' "$1"; }
+ok() { echo "ok"; }
+bad() { echo "FAIL"; fail=1; }
+
+step "bash -n genctl + core"
+bash -n genctl core/*.sh && ok || bad
+
+step "usage prints command list"
+out=$(./genctl 2>&1 || true)
+echo "$out" | grep -q "start <profile>" && echo "$out" | grep -q "uninstall" && ok || bad
+
+step "profiles table"
+./genctl profiles | grep -q "qwen21-int8" && ok || bad
+
+step "unknown command refused"
+if ./genctl frobnicate >/dev/null 2>&1; then bad; else ok; fi
+
+step "wf builder: gen 1024² valid JSON, 12 nodes, latent from encode node"
+python3 core/py/qwen_wf.py gen --prompt "t" --seed 1 --steps 8 --w 1024 --h 1024 > /tmp/wf_gen.json 2>/dev/null
+python3 - <<'EOF' && ok || bad
+import json
+d = json.load(open("/tmp/wf_gen.json"))["prompt"]
+assert len(d) == 12, len(d)
+assert d["11"]["class_type"] == "SamplerCustomAdvanced"
+assert d["11"]["inputs"]["latent_image"] == ["4", 2]  # квадрат: латент от encode-узла
+assert d["9"]["inputs"]["steps"] == 8
+EOF
+
+step "wf builder: gen 1024x640 → LatentUpscale 64x40 → sampler"
+python3 core/py/qwen_wf.py gen --prompt "t" --seed 1 --w 1024 --h 640 > /tmp/wf_ns.json 2>/dev/null
+python3 - <<'EOF' && ok || bad
+import json
+d = json.load(open("/tmp/wf_ns.json"))["prompt"]
+ups = [k for k, v in d.items() if v["class_type"] == "LatentUpscale"]
+assert len(ups) == 1, ups
+u = d[ups[0]]["inputs"]
+assert (u["width"], u["height"]) == (64, 40), (u["width"], u["height"])
+assert d["11"]["inputs"]["latent_image"] == [ups[0], 0]
+EOF
+
+step "wf builder: edit — dotted key images.image_1, LoadImage, resolution 0"
+python3 core/py/qwen_wf.py edit --prompt "t" --seed 2 --image "x.png" > /tmp/wf_edit.json 2>/dev/null
+python3 - <<'EOF' && ok || bad
+import json
+d = json.load(open("/tmp/wf_edit.json"))["prompt"]
+assert d["4"]["inputs"]["resolution"] == 0
+assert d["4"]["inputs"]["images.image_1"] == ["0", 0]
+assert d["0"]["class_type"] == "LoadImage"
+EOF
+
+echo
+[ "$fail" = 0 ] && echo "ALL CHECKS PASSED" || echo "CHECKS FAILED"
+exit "$fail"
