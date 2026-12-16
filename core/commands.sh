@@ -44,7 +44,7 @@ cmd_start() {
     die "GPU /dev/dri недоступна на podman-хосте"
   echo "[2/6] weights + image..."
   if weights_list_ok "$ARC_WEIGHTS"; then
-    echo "  weights ok (host: $ARC_MODELS_HOST)"
+    echo "  weights ok: $ARC_MODELS_HOST (вне клона, общие для всех; .data/ — только результаты и логи)"
   else
     weights_fetch "$ARC_WEIGHTS" "$ARC_WEIGHTS_HF" || die "загрузка весов не удалась — повтори: arcctl pull $pid"
   fi
@@ -59,6 +59,10 @@ cmd_start() {
     echo "auto-switch: ${cur:-<?>} → $pid — останавливаю текущий стек (перезагрузка весов ~1.5 мин)..."
     container_down
     sleep 2 # даём порту освободиться
+  elif legacy_running; then
+    echo "переход: контейнер старого имени ($ARC_CONTAINER_LEGACY) → $ARC_CONTAINER — перезапускаю стек (~1.5 мин)..."
+    container_down_legacy
+    sleep 2
   fi
   api_alive "$port" && die "порт $port занят другим сервисом (API отвечает, контейнера нет)"
   container_down
@@ -178,7 +182,7 @@ cmd_pull() {
 }
 
 cmd_logs() {
-  local follow="" n="100"
+  local follow="" n=""
   while [ $# -gt 0 ]; do
     case "$1" in
     -f) follow=1 ;;
@@ -188,10 +192,13 @@ cmd_logs() {
     shift
   done
   load_profile "$(_active_profile)"
+  local tailarg=""
+  [ -n "$n" ] && tailarg="--tail $n"
   if [ -n "$follow" ]; then
-    exec "$PODMAN" logs -f --tail "$n" "$ARC_CONTAINER" 2>/dev/null
+    exec "$PODMAN" logs -f $tailarg "$ARC_CONTAINER" 2>/dev/null
   else
-    "$PODMAN" logs --tail "$n" "$ARC_CONTAINER" 2>/dev/null
+    # shellcheck disable=SC2086
+    "$PODMAN" logs $tailarg "$ARC_CONTAINER" 2>/dev/null
   fi
 }
 

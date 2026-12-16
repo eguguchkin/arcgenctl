@@ -28,7 +28,7 @@
   - `vae/qwen_image_2.1_vae_bf16.safetensors` (0.68 ГБ, скопирован из ~/sd.cpp/models/vae)
 - Архив `~/sd.cpp/` удалён пользователем 2026-12-16 (GGUF вместе с ним; для ComfyUI-GGUF-XPU перекачивается с HF по надобности).
 - Запуск ComfyUI (из доков Intel, порт 8188, headless API):
-  `podman run -d --name ocbox-comfyui --device /dev/dri --network host -v /home/che/qwen-image/models:/models/host:ro -v /home/che/qwen-image/input:/data/input -v /home/che/qwen-image/output:/data/output -v /home/che/qwen-image/user:/data/user --workdir /llm/ComfyUI intel/llm-scaler-omni:0.2.0-b3 python main.py --extra-model-paths-config /llm/configs/comfyui_host_models.yaml --input-directory /data/input --output-directory /data/output --user-directory /data/user`
+  `podman run -d --name arcgenctl-comfyui --device /dev/dri --network host -v /home/che/qwen-image/models:/models/host:ro -v /home/che/qwen-image/input:/data/input -v /home/che/qwen-image/output:/data/output -v /home/che/qwen-image/user:/data/user --workdir /llm/ComfyUI intel/llm-scaler-omni:0.2.0-b3 python main.py --extra-model-paths-config /llm/configs/comfyui_host_models.yaml --input-directory /data/input --output-directory /data/output --user-directory /data/user`
 - Результаты генерации складывать в `out/` проекта (PNG + имена с конфигом).
 - API: `POST /prompt` (workflow JSON) + WebSocket-прогресс; UI не открываем.
 

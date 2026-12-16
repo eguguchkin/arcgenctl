@@ -54,6 +54,14 @@ container_state() { # running|exited|missing
 
 container_running() { [ "$(container_state)" = "running" ]; }
 
+legacy_running() { # контейнер старого имени (переход ocbox-comfyui -> arcgenctl-comfyui)
+  [ "$("$PODMAN" ps -a --filter "name=^$ARC_CONTAINER_LEGACY$" --format '{{.State}}' 2>/dev/null | head -1)" = "running" ]
+}
+
+container_down_legacy() {
+  "$PODMAN" rm -f "$ARC_CONTAINER_LEGACY" >/dev/null 2>&1 || true
+}
+
 running_profile() { # профиль работающего контейнера из label; пусто — контейнер без label
   "$PODMAN" inspect --format '{{index .Labels "arcgenctl.profile"}}' "$ARC_CONTAINER" 2>/dev/null | head -1
 }
