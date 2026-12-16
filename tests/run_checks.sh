@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Мини-самопроверка обвязки: синтаксис, usage, таблица профилей, валидность JSON
-# workflow-билдера. Живой прогон стэка — руками (start/gen/edit см. notes.md).
+# workflow-билдера. Живые прогоны — на живой копии (start/doctor/gen).
 set -uo pipefail
 cd "$(dirname "$0")/.."
 fail=0

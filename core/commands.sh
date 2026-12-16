@@ -1,7 +1,6 @@
 # ── commands.sh: пользовательские команды ───────────────────────────────────
-# Контракты UX повторяют arcctl (TheNoise-версия): gen/edit работают только
-# через живой сервер (старт — всегда явный шаг), результат в out/, печатается
-# resolved seed и длительность. Отклонения от genctl помечены в usage.
+# gen/edit работают только через живой стек (старт — всегда явный шаг),
+# результат в .data/output/, печатается resolved seed и длительность.
 
 
 _require_gateway() { # CLI gen/edit идут через шлюз; полная версия контейнера = python3 внутри
@@ -418,7 +417,7 @@ cmd_uninstall() {
   container_down
   "$PODMAN" rm -f "$ARC_PROBE" >/dev/null 2>&1 || true
   _autostart_remove
-  echo "removed: containers $ARC_CONTAINER + $ARC_PROBE, автостарт, canon .env (clone, .data/output и bench/ остаются)"
+  echo "removed: containers $ARC_CONTAINER + $ARC_PROBE, автостарт, canon .env (clone и .data/output остаются)"
   canon_del ARC_PROFILE
   canon_del ARC_PORT
   canon_del ARC_BIND
@@ -434,5 +433,5 @@ cmd_uninstall() {
       echo "removed: weights ($ARC_MODELS_HOST/{diffusion_models,text_encoders,vae})" ||
       echo "weights: не удалены (ошибка)"
   fi
-  echo "остались в клоне: arcctl, core/, profiles/, .data/output (результаты), bench/, bench.md, notes.md"
+  echo "остались в клоне: arcctl, core/, profiles/, .data/output (результаты)"
 }
