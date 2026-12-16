@@ -22,21 +22,22 @@
 
 ## Инфраструктура
 - Podman remote (CONTAINER_HOST в env); свои контейнеры `ocbox-*`; probe `ocbox-sd-probe` (alpine+curl, host net).
-- Хост-веса `/home/che/qwen-image/models/`:
+- Веса и всё скачанное/созданное — в `.data/` клона: `~/arcgenctl/.data/models/` (+ input/output/user; старый `~/qwen-image/` удалён 2026-12-16):
   - `diffusion_models/qwen_image_2.1_turbo_int8_convrot.safetensors` (int8, ~6.8 ГБ)
+  - `diffusion_models/qwen_image_2.1_int8_convrot.safetensors` (base int8, ~6.8 ГБ)
   - `text_encoders/qwen3vl_8b_int8_convrot.safetensors` (8.7 ГБ, прямой encode без prompt-enhancement)
-  - `vae/qwen_image_2.1_vae_bf16.safetensors` (0.68 ГБ, скопирован из ~/sd.cpp/models/vae)
+  - `vae/qwen_image_2.1_vae_bf16.safetensors` (0.68 ГБ)
 - Архив `~/sd.cpp/` удалён пользователем 2026-12-16 (GGUF вместе с ним; для ComfyUI-GGUF-XPU перекачивается с HF по надобности).
-- Запуск ComfyUI (из доков Intel, порт 8188, headless API):
-  `podman run -d --name arcgenctl-comfyui --device /dev/dri --network host -v /home/che/qwen-image/models:/models/host:ro -v /home/che/qwen-image/input:/data/input -v /home/che/qwen-image/output:/data/output -v /home/che/qwen-image/user:/data/user --workdir /llm/ComfyUI intel/llm-scaler-omni:0.2.0-b3 python main.py --extra-model-paths-config /llm/configs/comfyui_host_models.yaml --input-directory /data/input --output-directory /data/output --user-directory /data/user`
-- Результаты генерации складывать в `out/` проекта (PNG + имена с конфигом).
-- API: `POST /prompt` (workflow JSON) + WebSocket-прогресс; UI не открываем.
+- Запуск ComfyUI (порт 8188, headless API, `--listen 0.0.0.0` — доступен из LAN без auth; start печатает предупреждение):
+  `podman run -d --name arcgenctl-comfyui --label arcgenctl.profile=<id> --device /dev/dri --network host -v ~/arcgenctl/.data/models:/models/host:ro -v ~/arcgenctl/.data/input:/data/input -v ~/arcgenctl/.data/output:/data/output -v ~/arcgenctl/.data/user:/data/user --workdir /llm/ComfyUI intel/llm-scaler-omni:0.2.0-b3 python main.py --extra-model-paths-config /llm/configs/comfyui_host_models.yaml --input-directory /data/input --output-directory /data/output --user-directory /data/user --listen 0.0.0.0`
+- Результаты генерации — `.data/output/` клона (конвенция genctl); `out/` — только артефакты экспериментов агента, arcctl туда не пишет.
+- API — ComfyUI JSON API (не стандартный/OpenAI-совместимый протокол): `POST /prompt` (workflow JSON) → `prompt_id`, `GET /history/{id}`, `/queue`, `/system_stats`, `/view?filename=&subfolder=&type=output`, `POST /upload/image` (multipart), WebSocket `/ws` (прогресс).
 
 ## Обвязка arcctl (UX-паритет с genctl/TheNoise-стеком)
 - Команды как у genctl: `start <profile>` · `stop` · `status [--json]` · `profiles` · `pull` · `logs [-f -n]` · `watch` · `gen "..."` · `edit img.png "..."` · `mesh/video` (отказ — image-only) · `ui` · `doctor` · `uninstall [--purge-models --purge-image --yes]`.
-- Профили: `qwen21-int8` (turbo, 8 шагов, дефолт) и `qwen21-base-int8` (база, 25 шагов, quality — официальный рецепт Comfy-Org); переключение = `start <profile>` (живой стек с другим профилем останавливается сам, тот же профиль — явный stop+start); канон активного профиля — `.env`; результаты — `.data/output/` (конвенция genctl; `out/` — только артефакты экспериментов агента, arcctl туда не пишет); самопроверка — `tests/run_checks.sh` (статическая), живые прогоны — журнал в notes.md.
+- Профили: `qwen21-int8` (turbo, 8 шагов, дефолт) и `qwen21-base-int8` (база, 25 шагов, quality — официальный рецепт Comfy-Org); переключение = `start <profile>` (живой стек с другим профилем останавливается сам, тот же профиль — явный stop+start); канон активного профиля — label контейнера `arcgenctl.profile` (fallback — `.env` клона); результаты — `.data/output/` (конвенция genctl; `out/` — только артефакты экспериментов агента, arcctl туда не пишет); самопроверка — `tests/run_checks.sh` (статическая), живые прогоны — журнал в notes.md.
 - Реализация: `arcctl` (диспетчер) + `core/{common,profiles,container,commands}.sh` + `core/py/qwen_wf.py` (билдеры workflow). Весь HTTP — через probe-контейнер (host net); файлы (тело POST, upload картинки) — через stdin probe. Графы: BasicScheduler(simple) — канонический шедул (проверен визуально на паритет качества с пресетом), edit — `images.image_1` + `resolution 0`.
-- Отличия от genctl: автостарта нет — обвязка живёт в OCBOX-контейнере и работает с podman через remote-сокет, доступа к systemd хоста нет, поэтому старт всегда явный (на хосте автостарт делается systemd user unit / Quadlet — могу добавить по запросу); watch — поток-режим (у ComfyUI нет /jobs).
+- Отличия от genctl: автостарт после reboot — systemd user boot-юнит на хосте (`~/.config/systemd/user/arcgenctl-comfyui-boot.service`, oneshot+RemainAfterExit, enable симлинком в default.target.wants, без Restart — «stop = остаётся вниз»; state: `arcctl doctor`); обвязка живёт в OCBOX-контейнере и работает с podman через remote-сокет; watch — поток-режим (у ComfyUI нет /jobs).
 
 ## Клоны для чтения кода (/workspace/)
 ComfyUI · llm-scaler (omni/, omni_xpu_kernel) · comfy-kitchen-xpu. Удалены как ненужные (2026-12-16): pytorch, ComfyUI-ARC-BMG-XPU-Turbo (вердикт в notes.md), intel-arc-local-ai (цифры выписаны в bench.md).

@@ -94,17 +94,17 @@ api_post_file() { # api_post_file <port> <local-json-file> <path> — тело P
 }
 
 container_up() { # контейнер с pinned образом; порты/маунты — из профиля
-  local port="$1" bind="$2" listen="" portarg=""
+  local port="$1" bind="$2" portarg=""
   [ "$port" != "8188" ] && portarg="--port $port"
-  [ "$bind" != "127.0.0.1" ] && listen="--listen $bind"
+  listen="--listen $bind"
   # shellcheck disable=SC2086
   "$PODMAN" run -d --name "$ARC_CONTAINER" \
     --label "arcgenctl.profile=$ARC_PROFILE_ID" \
     --device /dev/dri --network host --shm-size 16g \
     -v "$ARC_MODELS_HOST:/models/host:ro" \
-    -v "$ARC_HOST_DIR/input:/data/input" \
-    -v "$ARC_HOST_DIR/output:/data/output" \
-    -v "$ARC_HOST_DIR/user:/data/user" \
+    -v "$DATA_DIR/input:/data/input" \
+    -v "$DATA_DIR/output:/data/output" \
+    -v "$DATA_DIR/user:/data/user" \
     --workdir /llm/ComfyUI "$ARC_IMAGE" \
     python main.py --extra-model-paths-config /llm/configs/comfyui_host_models.yaml \
       --input-directory /data/input --output-directory /data/output \

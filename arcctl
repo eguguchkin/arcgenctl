@@ -16,8 +16,8 @@
 # Commands:
 #   start [profile] [--port N] [--bind A] [--no-autostart] [--yes] [--hf-token T]
 #                    — preflight → веса → pinned-образ → контейнер → health →
-#                      smoke → канон в .env (автостарта нет — podman-remote;
-#                      --no-autostart/--yes приняты для совместимости CLI).
+#                      smoke → канон в .env (автостарт — boot-юнит хоста,
+#                      проверка doctor; --no-autostart/--yes приняты для совместимости CLI).
 #                      Если стек жив с ДРУГИМ профилем — авто-переключение
 #                      (stop + start); перезапуск того же профиля — явный stop+start
 #   stop             — чистый останов контейнера
@@ -62,7 +62,7 @@ CANON_ENV="${ARC_CANON:-$STACK_DIR/.env}"
 PODMAN="${ARC_PODMAN:-podman}"
 command -v "$PODMAN" >/dev/null 2>&1 || PODMAN="$HOME/.local/bin/podman"
 
-mkdir -p "$DATA_DIR" "$LOG_DIR" "$OUTPUT_DIR"
+mkdir -p "$DATA_DIR" "$LOG_DIR" "$OUTPUT_DIR" 2>/dev/null || true # host-DATA_DIR: каталоги уже существуют (dev-копия не пишет в /home)
 
 source "$CORE_DIR/common.sh"
 source "$CORE_DIR/profiles.sh"

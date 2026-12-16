@@ -44,7 +44,7 @@ cmd_start() {
     die "GPU /dev/dri недоступна на podman-хосте"
   echo "[2/6] weights + image..."
   if weights_list_ok "$ARC_WEIGHTS"; then
-    echo "  weights ok: $ARC_MODELS_HOST (вне клона, общие для всех; .data/ — только результаты и логи)"
+    echo "  weights ok: $ARC_MODELS_HOST (.data клона — всё скачанное/созданное живёт здесь)"
   else
     weights_fetch "$ARC_WEIGHTS" "$ARC_WEIGHTS_HF" || die "загрузка весов не удалась — повтори: arcctl pull $pid"
   fi
@@ -92,9 +92,10 @@ cmd_start() {
   log_line "start profile=$ARC_PROFILE_ID port=$port bind=$bind"
   echo
   echo "Ready: API http://127.0.0.1:$port (bind $bind)"
+  [ "$bind" = "0.0.0.0" ] && echo "  note: API слушает 0.0.0.0 — доступен из LAN без auth; закрыть: ./arcctl start --bind 127.0.0.1"
   echo "  gen:  ./arcctl gen \"промпт\" [--out F] [--steps N] [--seed N] [--size WxH]"
   echo "  edit: ./arcctl edit img.png \"инструкция\" [--out F] [--steps N] [--seed N]"
-  echo "note: автостарта нет (podman-remote) — после перезагрузки хоста нужен явный arcctl start"
+  echo "note: автостарт после reboot — boot-юнит на хосте (состояние: arcctl doctor); arcctl stop оставляет стек вниз"
 }
 
 cmd_stop() {
