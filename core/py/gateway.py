@@ -173,20 +173,29 @@ class Handler(BaseHTTPRequestHandler):
     # --- routes ---
 
     def do_GET(self):
-        m = FILE_RE.match(self.path)
-        f = os.path.join(FILES_DIR, m.group(1)) if m else None
-        if self.path == "/v1/models":
-            data = [{"id": i, "object": "model", "owned_by": "arcgenctl"} for i in profiles()]
-            self._json(200, {"object": "list", "data": data})
-        elif f and os.path.isfile(f):
-            b = open(f, "rb").read()
-            self.send_response(200)
-            self.send_header("Content-Type", "image/png")
-            self.send_header("Content-Length", str(len(b)))
-            self.end_headers()
-            self.wfile.write(b)
-        else:
-            self._error(404, f"no route {self.path}")
+        try:
+            m = FILE_RE.match(self.path)
+            f = os.path.join(FILES_DIR, m.group(1)) if m else None
+            if self.path == "/v1/models":
+                data = [{"id": i, "object": "model", "owned_by": "arcgenctl"} for i in profiles()]
+                self._json(200, {"object": "list", "data": data})
+            elif self.path == "/v1/health":  # passthrough статов движка (для status/watch)
+                stats = json.loads(engine("GET", "/system_stats", timeout=10))
+                q = json.loads(engine("GET", "/queue", timeout=10))
+                self._json(200, {"system_stats": stats, "queue": q})
+            elif f and os.path.isfile(f):
+                b = open(f, "rb").read()
+                self.send_response(200)
+                self.send_header("Content-Type", "image/png")
+                self.send_header("Content-Length", str(len(b)))
+                self.end_headers()
+                self.wfile.write(b)
+            else:
+                self._error(404, f"no route {self.path}")
+        except (urllib.error.URLError, ConnectionError, TimeoutError) as e:
+            self._error(503, f"engine unreachable ({ENGINE}): {e}")
+        except Exception as e:
+            self._error(500, f"{type(e).__name__}: {e}")
 
     def do_POST(self):
         try:
@@ -236,15 +245,24 @@ class Handler(BaseHTTPRequestHandler):
         size = req.get("size")
         if size is not None and not SIZE_RE.match(str(size)):
             raise ValueError("size must be WxH, e.g. 1024x1024")
+        if size is not None:
+            w, h = (int(x) for x in str(size).split("x"))
+            if not (256 <= w <= 2560 and 256 <= h <= 2560):
+                raise ValueError("size out of range 256..2560")
         return pid, seed, steps, size
 
-    def _emit(self, names, model, t0):
+    def _emit(self, names, model, t0, seed=None, steps=None):
         data = []
         for n in names:
             b = open(os.path.join(FILES_DIR, n), "rb").read()
             data.append({"b64_json": base64.b64encode(b).decode(), "url": self._url(n)})
-        self._json(200, {"created": int(time.time()), "model": model,
-                         "data": data, "usage": {"total_seconds": round(time.time() - t0, 1)}})
+        resp = {"created": int(time.time()), "model": model,
+                "data": data, "usage": {"total_seconds": round(time.time() - t0, 1)}}
+        if seed is not None:
+            resp["seed"] = seed  # не OpenAI — для воспроизводимости и CLI
+        if steps is not None:
+            resp["steps"] = steps
+        self._json(200, resp)
 
     # --- handlers ---
 
@@ -269,7 +287,7 @@ class Handler(BaseHTTPRequestHandler):
             name = f"gen-{time.time_ns()}.png"
             open(os.path.join(FILES_DIR, name), "wb").write(png)
             names.append(name)
-        self._emit(names, pid, t0)
+        self._emit(names, pid, t0, seed=s, steps=steps)
 
     def _edit(self):
         t0 = time.time()
@@ -299,7 +317,7 @@ class Handler(BaseHTTPRequestHandler):
         png = edit(prompt, s, steps, p["cfg"], p["dit"], filename, image, f"api/edit-{time.time_ns()}")
         name = f"edit-{time.time_ns()}.png"
         open(os.path.join(FILES_DIR, name), "wb").write(png)
-        self._emit([name], pid, t0)
+        self._emit([name], pid, t0, seed=s, steps=steps)
 
 
 def main():

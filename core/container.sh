@@ -111,19 +111,18 @@ api_alive() { # rc 0 — движок отвечает
   [ -n "$(api_call "$1" -fsS --max-time 4 "http://127.0.0.1:$1/system_stats")" ]
 }
 
-api_upload() { # api_upload <port> <local-file> <name> <mime> — multipart из stdin
-  local port="$1" file="$2" name="$3" mime="$4"
-  "$PODMAN" exec -i "$ARC_PROBE" curl -s --max-time 60 -X POST \
-    -F "image=@-;filename=$name;type=$mime" \
-    "http://127.0.0.1:$port/upload/image" < "$file" 2>/dev/null
+gw_port() { local p; p=$("$PODMAN" exec "$ARC_PROBE" printenv ARC_API_PORT 2>/dev/null); echo "${p:-8189}"; }
+
+engine_health() { # {"system_stats":...,"queue":...}: через шлюз :8189, при его отсутствии — напрямую
+  local gwport; gwport=$(gw_port)
+  local r; r=$("$PODMAN" exec "$ARC_PROBE" curl -s --max-time 8 "http://127.0.0.1:$gwport/v1/health" 2>/dev/null)
+  if printf '%s' "$r" | grep -q system_stats; then printf '%s' "$r"; return 0; fi
+  local stats queue
+  stats=$(api_call "$1" "http://127.0.0.1:$1/system_stats" || true)
+  queue=$(api_call "$1" "http://127.0.0.1:$1/queue" || true)
+  printf '{"system_stats":%s,"queue":%s}' "${stats:-null}" "${queue:-null}"
 }
 
-api_post_file() { # api_post_file <port> <local-json-file> <path> — тело POST из stdin
-  local port="$1" file="$2" path="$3"
-  "$PODMAN" exec -i "$ARC_PROBE" curl -s --max-time 60 -X POST \
-    -H 'Content-Type: application/json' --data-binary @- \
-    "http://127.0.0.1:$port$path" < "$file" 2>/dev/null
-}
 
 container_up() { # контейнер с pinned образом; порты/маунты — из профиля
   local port="$1" bind="$2" portarg=""
@@ -147,57 +146,3 @@ container_down() {
   "$PODMAN" rm -f "$ARC_CONTAINER" "$ARC_CONTAINER_LEGACY" >/dev/null 2>&1 || true
 }
 
-# Purpose: сабмит workflow → поллинг history → выкачивание PNG. Не pure.
-# @param 1: port; 2: body-file (POST /prompt JSON); 3: out path; 4: timeout s
-# @stdout: nothing; по готовности файл лежит в $3
-submit_fetch() {
-  local port="$1" body="$2" out="$3" timeout="${4:-600}"
-  local resp pid st="" h fname sub deadline
-  resp=$(api_post_file "$port" "$body" "/prompt")
-  [ -n "$resp" ] || die "submit failed: пустой ответ — сервер жив? (arcctl status)"
-  pid=$(printf '%s' "$resp" | python3 -c '
-import json, sys
-d = json.load(sys.stdin)
-if d.get("node_errors"):
-    print("node errors: " + json.dumps(d["node_errors"])[:1500], file=sys.stderr)
-    sys.exit(3)
-print(d["prompt_id"])') || die "workflow отклонён (см. ошибки выше)"
-  deadline=$(( $(date +%s) + timeout ))
-  while [ "$(date +%s)" -lt "$deadline" ]; do
-    h=$(api_call "$port" "http://127.0.0.1:$port/history/$pid")
-    st=$(printf '%s' "$h" | python3 -c '
-import json, sys
-d = json.load(sys.stdin)
-e = (d or {}).get(sys.argv[1]) or {}
-print((e.get("status") or {}).get("status_str", ""))' "$pid" 2>/dev/null) || st=""
-    case "$st" in
-    success) break ;;
-    error)
-      printf '%s' "$h" | python3 -c '
-import json, sys
-d = json.load(sys.stdin)
-e = (d or {}).get(sys.argv[1]) or {}
-msgs = (e.get("status") or {}).get("messages", [])
-print(json.dumps(msgs, indent=1, ensure_ascii=False)[:2000], file=sys.stderr)' "$pid"
-      die "исполнение упало (детали выше)"
-      ;;
-    esac
-    sleep 2
-  done
-  [ "$st" = "success" ] || die "timeout ${timeout}s — задача не завершилась ($pid)"
-  printf '%s' "$h" | python3 -c '
-import json, sys
-d = json.load(sys.stdin)
-e = (d or {}).get(sys.argv[1]) or {}
-for nid, o in (e.get("outputs") or {}).items():
-    for im in o.get("images") or []:
-        print(im.get("filename", "") + "\t" + im.get("subfolder", ""))
-        sys.exit(0)
-sys.exit(4)' "$pid" > "$DATA_DIR/.last_image" || die "в outputs нет изображения"
-  IFS="$(printf '\t')" read -r fname sub < "$DATA_DIR/.last_image"
-  [ -n "$fname" ] || die "в outputs нет изображения"
-  local q
-  q="?filename=$(python3 -c 'import urllib.parse,sys; print(urllib.parse.quote(sys.argv[1]))' "$fname")&subfolder=$(python3 -c 'import urllib.parse,sys; print(urllib.parse.quote(sys.argv[1]))' "$sub")&type=output"
-  api_call "$port" "http://127.0.0.1:$port/view$q" > "$out" || die "fetch failed"
-  [ -s "$out" ] || die "fetch вернул пустой файл"
-}

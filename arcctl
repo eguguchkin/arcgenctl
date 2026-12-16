@@ -36,8 +36,8 @@
 #                      GET /v1/models, /v1/files; создаётся вместе с probe-путём
 #                      (любая команда arcctl его гарантирует); логи: podman logs $ARC_PROBE
 #   gen "prompt" [--profile P] [--out F] [--steps N] [--seed N] [--size WxH]
-#                    — одна картинка через живой сервер (сам не стартует;
-#                      turbo-рецепт 8 шагов cfg 1.0 пришит в профиль)
+#                    — одна картинка через шлюз OpenAI (контейнер $ARC_PROBE, сам не
+#                      стартует движок; --profile = модель запроса, дефолт — активный)
 #   edit <image> "instruction" [--profile P] [--out F] [--steps N] [--seed N]
 #                    — правка по референсу (png/jpg/webp); размер вывода = размер
 #                      референса; edit-механика Qwen-2.1 (VL-токены + ref-latent)

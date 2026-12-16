@@ -3,16 +3,25 @@
 # через живой сервер (старт — всегда явный шаг), результат в out/, печатается
 # resolved seed и длительность. Отклонения от genctl помечены в usage.
 
-_require_live_server() { # _require_live_server <active-profile> [port]
-  local active="$1" port="${2:-8188}"
-  if ! container_running; then
-    die "сервер не запущен — стартуй явно: arcctl start ${active:-qwen21-int8} (загрузка весов ~1 мин, потому старт всегда явный)"
-  fi
-  api_alive "$port" || die "контейнер жив, но API на $port не отвечает — arcctl status; logs: arcctl logs"
+
+_require_gateway() { # CLI gen/edit идут через шлюз; полная версия контейнера = python3 внутри
+  "$PODMAN" exec "$ARC_PROBE" python3 --version >/dev/null 2>&1 ||
+    die "шлюз OpenAI недоступен (контейнер $ARC_PROBE без gateway) — на хосте: arcctl api"
 }
 
-_require_medium_image() { # mesh/video на image-профиле — честный отказ
-  [ "$ARC_MEDIUM" = "image" ] || die "profile '$ARC_PROFILE_ID' — не image-профиль"
+_gw_decode() { # stdin: ответ шлюза; $1 — путь PNG; stdout: "seed steps". Ошибка → stderr + rc 3
+  ARC_OUT="$1" python3 -c '
+import json, sys, base64, os
+d = json.load(sys.stdin)
+if "error" in d:
+    print(d["error"].get("message", "?"), file=sys.stderr); sys.exit(3)
+open(os.environ["ARC_OUT"], "wb").write(base64.b64decode(d["data"][0]["b64_json"]))
+print(d.get("seed", "?"), d.get("steps", "?"))'
+}
+
+_gw_post_json() { # _gw_post_json <path> <json-body> — POST в шлюз через probe, stdout: ответ
+  printf '%s' "$2" | "$PODMAN" exec -i "$ARC_PROBE" curl -s --max-time 960 -X POST \
+    "http://127.0.0.1:$(gw_port)$1" -H 'Content-Type: application/json' --data-binary @- 2>/dev/null
 }
 
 cmd_start() {
@@ -76,13 +85,11 @@ cmd_start() {
   done
   api_alive "$port" || die "API не поднялся за 300s — подробности: arcctl logs"
   echo "[5/6] smoke generation (lighthouse, 1024², ${ARC_STEPS_DEFAULT} steps)..."
-  local out="$OUTPUT_DIR/smoke-$(ts).png" body="$DATA_DIR/.smoke.json" t0 dt
-  python3 "$STACK_DIR/core/py/qwen_wf.py" gen \
-    --prompt "$ARC_SMOKE_PROMPT" --seed 20061215 \
-    --steps "$ARC_STEPS_DEFAULT" --cfg "$ARC_CFG" \
-    --w 1024 --h 1024 --prefix "arcctl/smoke" > "$body"
+  local out="$OUTPUT_DIR/smoke-$(ts).png" t0 dt resp body seed_steps
+  body=$(python3 -c 'import json,sys; print(json.dumps({"prompt": sys.argv[1], "model": sys.argv[2], "seed": 20061215, "steps": int(sys.argv[3])}))' "$ARC_SMOKE_PROMPT" "$ARC_PROFILE_ID" "$ARC_STEPS_DEFAULT")
   t0=$(date +%s)
-  submit_fetch "$port" "$body" "$out" 600
+  resp=$(_gw_post_json "/v1/images/generations" "$body") || die "smoke failed: шлюз недоступен ($ARC_PROBE)"
+  seed_steps=$(printf '%s' "$resp" | _gw_decode "$out") || die "smoke failed — ошибка выше"
   dt=$(( $(date +%s) - t0 ))
   echo "  smoke ok: $out (${dt}s)"
   echo "[6/6] canon..."
@@ -121,8 +128,16 @@ cmd_status() {
   st=$(container_state)
   if [ "$st" = "running" ] && api_alive "$port"; then
     api="up"
-    stats=$(api_call "$port" "http://127.0.0.1:$port/system_stats")
-    queue=$(api_call "$port" "http://127.0.0.1:$port/queue")
+    local health
+    health=$(engine_health "$port")
+    stats=$(printf '%s' "$health" | python3 -c '
+import json, sys
+try: print(json.dumps(json.load(sys.stdin).get("system_stats") or {}))
+except Exception: print("{}")')
+    queue=$(printf '%s' "$health" | python3 -c '
+import json, sys
+try: print(json.dumps(json.load(sys.stdin).get("queue") or {}))
+except Exception: print("{}")')
   elif [ "$st" = "running" ]; then
     api="starting?"
   fi
@@ -224,7 +239,10 @@ cmd_watch() {
     [ "$st" = "running" ] && api_alive "$port" && api=up
     run=0; pend=0
     if [ "$api" = "up" ]; then
-      q=$(api_call "$port" "http://127.0.0.1:$port/queue")
+      q=$(engine_health "$port" | python3 -c '
+import json, sys
+try: print(json.dumps(json.load(sys.stdin).get("queue") or {}))
+except Exception: print("{}")' 2>/dev/null)
       run=$(printf '%s' "$q" | python3 -c 'import json,sys
 try: print(len(json.load(sys.stdin).get("queue_running") or []))
 except Exception: print("?")' 2>/dev/null)
@@ -254,35 +272,28 @@ cmd_gen() {
     esac
   done
   [ -n "$prompt" ] || die "$usage"
-  local active port
-  active=$(actual_profile)
-  [ -z "$want_profile" ] || [ "$want_profile" = "$active" ] ||
-    die "сервер исполняет профиль '$active', запрошен '$want_profile' — arcctl stop && arcctl start $want_profile"
-  load_profile "$active"
-  _require_medium_image
-  port=$(canon_get ARC_PORT); [ -n "$port" ] || port="$ARC_PORT_DEFAULT"
-  _require_live_server "$active" "$port"
-
-  steps="${steps:-$ARC_STEPS_DEFAULT}"
-  size="${size:-$ARC_SIZE_DEFAULT}"
-  local w="${size%x*}" h="${size#*x}"
-  isint "$w" && isint "$h" || die "gen: --size expects WxH, e.g. 1024x1024 (got '$size')"
-  [ "$w" -ge 256 ] && [ "$w" -le 2560 ] && [ "$h" -ge 256 ] && [ "$h" -le 2560 ] ||
-    die "gen: --size out of range 256..2560 (got '$size')"
-  [ -n "$seed" ] || seed=$(python3 -c 'import secrets; print(secrets.randbits(47))')
+  local model="${want_profile:-$(actual_profile)}"
+  load_profile "$model" # ARC_PROBE/ARC_CONTAINER + валидация id
+  probe_ensure
+  _require_gateway
   [ -n "$out" ] || out="$OUTPUT_DIR/gen-$(ts).png"
   mkdir -p "$(dirname "$out")"
-
-  local body="$DATA_DIR/.gen.json" t0 dt
-  python3 "$STACK_DIR/core/py/qwen_wf.py" gen \
-    --prompt "$prompt" --seed "$seed" --steps "$steps" --cfg "$ARC_CFG" \
-    --dit "$ARC_DIT" \
-    --w "$w" --h "$h" --prefix "arcctl/gen-$(ts)" > "$body"
+  local body
+  body=$(python3 -c '
+import json, sys
+d = {"prompt": sys.argv[1], "model": sys.argv[2]}
+if sys.argv[3]: d["steps"] = int(sys.argv[3])
+if sys.argv[4]: d["seed"] = int(sys.argv[4])
+if sys.argv[5]: d["size"] = sys.argv[5]
+print(json.dumps(d))' "$prompt" "$model" "$steps" "$seed" "$size")
+  local t0 dt resp seed_steps
   t0=$(date +%s)
-  submit_fetch "$port" "$body" "$out" 900
+  resp=$(_gw_post_json "/v1/images/generations" "$body") || die "шлюз недоступен ($ARC_PROBE) — arcctl status"
+  [ -n "$resp" ] || die "пустой ответ шлюза — стек жив? (arcctl status)"
+  seed_steps=$(printf '%s' "$resp" | _gw_decode "$out") || die "gen failed — ошибка выше"
   dt=$(( $(date +%s) - t0 ))
-  echo "done: $out ($(du -h "$out" | cut -f1))  seed=$seed ${dt}s"
-  log_line "gen seed=$seed size=${w}x${h} steps=$steps dt=${dt}s out=$out"
+  echo "done: $out ($(du -h "$out" | cut -f1))  seed=${seed_steps%% *} steps=${seed_steps##* } ${dt}s"
+  log_line "gen seed=${seed_steps%% *} steps=${seed_steps##* } dt=${dt}s out=$out model=$model"
 }
 
 cmd_edit() {
@@ -308,36 +319,27 @@ cmd_edit() {
   52494646????????57454250) mime="image/webp" ;;
   *) die "edit: '$image' не png/jpg/webp" ;;
   esac
-  local active port
-  active=$(actual_profile)
-  [ -z "$want_profile" ] || [ "$want_profile" = "$active" ] ||
-    die "сервер исполняет профиль '$active', запрошен '$want_profile' — arcctl stop && arcctl start $want_profile"
-  load_profile "$active"
-  _require_medium_image
-  port=$(canon_get ARC_PORT); [ -n "$port" ] || port="$ARC_PORT_DEFAULT"
-  _require_live_server "$active" "$port"
-
-  steps="${steps:-$ARC_STEPS_DEFAULT}"
-  [ -n "$seed" ] || seed=$(python3 -c 'import secrets; print(secrets.randbits(47))')
+  local model="${want_profile:-$(actual_profile)}"
+  load_profile "$model" # ARC_PROBE/ARC_CONTAINER + валидация id
+  probe_ensure
+  _require_gateway
   [ -n "$out" ] || out="$OUTPUT_DIR/edit-$(ts).png"
   mkdir -p "$(dirname "$out")"
 
-  local resp uname
-  resp=$(api_upload "$port" "$image" "$(basename "$image")" "$mime")
-  [ -n "$resp" ] || die "upload failed"
-  uname=$(printf '%s' "$resp" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("name",""))' 2>/dev/null)
-  [ -n "$uname" ] || die "upload failed: $(printf '%s' "$resp" | head -c 200)"
-
-  local body="$DATA_DIR/.edit.json" t0 dt
-  python3 "$STACK_DIR/core/py/qwen_wf.py" edit \
-    --prompt "$prompt" --seed "$seed" --steps "$steps" --cfg "$ARC_CFG" \
-    --dit "$ARC_DIT" \
-    --image "$uname" --prefix "arcctl/edit-$(ts)" > "$body"
+  local args=(-F "image=@-;filename=$(basename "$image");type=$mime" -F "model=$model"
+    --form-string "prompt=$prompt")
+  [ -n "$steps" ] && args+=(-F "steps=$steps")
+  [ -n "$seed" ] && args+=(-F "seed=$seed")
+  local t0 dt resp seed_steps
   t0=$(date +%s)
-  submit_fetch "$port" "$body" "$out" 900
+  resp=$("$PODMAN" exec -i "$ARC_PROBE" curl -s --max-time 960 -X POST \
+    "http://127.0.0.1:$(gw_port)/v1/images/edits" "${args[@]}" < "$image" 2>/dev/null) ||
+    die "шлюз недоступен ($ARC_PROBE) — arcctl status"
+  [ -n "$resp" ] || die "пустой ответ шлюза — стек жив? (arcctl status)"
+  seed_steps=$(printf '%s' "$resp" | _gw_decode "$out") || die "edit failed — ошибка выше"
   dt=$(( $(date +%s) - t0 ))
-  echo "done: $out ($(du -h "$out" | cut -f1))  seed=$seed ${dt}s"
-  log_line "edit seed=$seed dt=${dt}s src=$image out=$out"
+  echo "done: $out ($(du -h "$out" | cut -f1))  seed=${seed_steps%% *} steps=${seed_steps##* } ${dt}s"
+  log_line "edit seed=${seed_steps%% *} steps=${seed_steps##* } dt=${dt}s src=$image out=$out model=$model"
 }
 
 cmd_mesh() {
@@ -412,6 +414,11 @@ cmd_doctor() {
     echo "[$ok] api: http://127.0.0.1:$port отвечает"
   else
     echo "[$warn] api: не отвечает (норма, если стек остановлен)"
+  fi
+  if "$PODMAN" exec "$ARC_PROBE" curl -sf --max-time 5 "http://127.0.0.1:$(gw_port)/v1/models" >/dev/null 2>&1; then
+    echo "[$ok] gateway: http://127.0.0.1:$(gw_port)/v1 — OpenAI-совместимый"
+  else
+    echo "[$warn] gateway: недоступен — arcctl api"
   fi
   if [ -n "$(canon_get ARC_PROFILE)" ]; then
     echo "[$ok] canon: .env — profile=$(canon_get ARC_PROFILE) port=$port"
