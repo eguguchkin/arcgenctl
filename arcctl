@@ -30,10 +30,11 @@
 #   watch [--interval N]
 #                    — поток-дашборд: container/api/queue/последние тайминги
 #                      (упрощён против TUI genctl — у движка нет /jobs)
-#   api [--port N] [--bind A]
-#                    — OpenAI-совместимый шлюз (foreground): POST /v1/images/generations
-#                      и /v1/images/edits|variations, GET /v1/models, /v1/files/<name>;
-#                      дефолт порт 8189 bind 0.0.0.0 (LAN, без auth); стек — отдельно start
+#   api [--port N]
+#                    — шлюз OpenAI как контейнер $ARC_PROBE (host net, :8189):
+#                      POST /v1/images/generations и /v1/images/edits|variations,
+#                      GET /v1/models, /v1/files; создаётся вместе с probe-путём
+#                      (любая команда arcctl его гарантирует); логи: podman logs $ARC_PROBE
 #   gen "prompt" [--profile P] [--out F] [--steps N] [--seed N] [--size WxH]
 #                    — одна картинка через живой сервер (сам не стартует;
 #                      turbo-рецепт 8 шагов cfg 1.0 пришит в профиль)

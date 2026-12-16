@@ -276,6 +276,7 @@ cmd_gen() {
   local body="$DATA_DIR/.gen.json" t0 dt
   python3 "$STACK_DIR/core/py/qwen_wf.py" gen \
     --prompt "$prompt" --seed "$seed" --steps "$steps" --cfg "$ARC_CFG" \
+    --dit "$ARC_DIT" \
     --w "$w" --h "$h" --prefix "arcctl/gen-$(ts)" > "$body"
   t0=$(date +%s)
   submit_fetch "$port" "$body" "$out" 900
@@ -330,6 +331,7 @@ cmd_edit() {
   local body="$DATA_DIR/.edit.json" t0 dt
   python3 "$STACK_DIR/core/py/qwen_wf.py" edit \
     --prompt "$prompt" --seed "$seed" --steps "$steps" --cfg "$ARC_CFG" \
+    --dit "$ARC_DIT" \
     --image "$uname" --prefix "arcctl/edit-$(ts)" > "$body"
   t0=$(date +%s)
   submit_fetch "$port" "$body" "$out" 900
@@ -349,19 +351,19 @@ cmd_video() {
 }
 
 cmd_api() {
-  local usage='usage: arcctl api [--port N] [--bind A]'
-  local port="" bind="" args=()
+  local usage='usage: arcctl api [--port N]'
+  local port=""
   while [ $# -gt 0 ]; do
     case "$1" in
     --port) [ $# -ge 2 ] || die "$usage"; port="$2"; isint "$port" || die "api: --port is not a number"; shift 2 ;;
-    --bind) [ $# -ge 2 ] || die "$usage"; bind="$2"; shift 2 ;;
     -*) die "$usage" ;;
     *) die "$usage" ;;
     esac
   done
-  [ -n "$port" ] && args+=(--port "$port")
-  [ -n "$bind" ] && args+=(--bind "$bind")
-  exec python3 "$STACK_DIR/core/py/gateway.py" "${args[@]+${args[@]}}"
+  ARC_API_PORT="$port" probe_upgrade
+  local aport; aport=$("$PODMAN" exec "$ARC_PROBE" printenv ARC_API_PORT 2>/dev/null); aport=${aport:-8189}
+  echo "gateway: http://127.0.0.1:$aport/v1 — OpenAI-совместимый (из LAN: http://<host-ip>:$aport/v1)"
+  echo "  логи: podman logs $ARC_PROBE; другой порт: podman rm -f $ARC_PROBE && arcctl api --port N"
 }
 
 cmd_ui() {
@@ -390,7 +392,7 @@ cmd_doctor() {
     echo "[$warn] image нет локально — start сделает pull ($ARC_IMAGE)"
   fi
   if probe_ensure; then
-    echo "[$ok] probe: $ARC_PROBE (alpine+curl, host net)"
+    echo "[$ok] probe: $ARC_PROBE (curl-транспорт CLI; шлюз OpenAI: arcctl api)"
   else
     echo "[$fail] probe не поднимается"
   fi

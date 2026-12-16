@@ -21,7 +21,7 @@
 - Turbo-нода в шаге 3 — не второй движок (она внутри того же ComfyUI), это допустимо.
 
 ## Инфраструктура
-- Podman remote (CONTAINER_HOST в env); свои контейнеры `ocbox-*`; probe `ocbox-sd-probe` (alpine+curl, host net).
+- Podman remote (CONTAINER_HOST в env); свои контейнеры `ocbox-*`; `arcgenctl-api` = curl-транспорт CLI + шлюз OpenAI (host net, `:8189`; создаётся `probe_ensure`, старое имя `ocbox-sd-probe` — legacy до пересоздания).
 - Веса и всё скачанное/созданное — в `.data/` клона: `~/arcgenctl/.data/models/` (+ input/output/user; старый `~/qwen-image/` удалён 2026-12-16):
   - `diffusion_models/qwen_image_2.1_turbo_int8_convrot.safetensors` (int8, ~6.8 ГБ)
   - `diffusion_models/qwen_image_2.1_int8_convrot.safetensors` (base int8, ~6.8 ГБ)
@@ -32,7 +32,7 @@
   `podman run -d --name arcgenctl-comfyui --label arcgenctl.profile=<id> --device /dev/dri --network host -v ~/arcgenctl/.data/models:/models/host:ro -v ~/arcgenctl/.data/input:/data/input -v ~/arcgenctl/.data/output:/data/output -v ~/arcgenctl/.data/user:/data/user --workdir /llm/ComfyUI intel/llm-scaler-omni:0.2.0-b3 python main.py --extra-model-paths-config /llm/configs/comfyui_host_models.yaml --input-directory /data/input --output-directory /data/output --user-directory /data/user --listen 0.0.0.0`
 - Результаты генерации — `.data/output/` клона (конвенция genctl); `out/` — только артефакты экспериментов агента, arcctl туда не пишет.
 - API — ComfyUI JSON API (не стандартный/OpenAI-совместимый протокол): `POST /prompt` (workflow JSON) → `prompt_id`, `GET /history/{id}`, `/queue`, `/system_stats`, `/view?filename=&subfolder=&type=output`, `POST /upload/image` (multipart), WebSocket `/ws` (прогресс).
-- OpenAI-совместимый фасад — шлюз `arcctl api` (`core/py/gateway.py`, stdlib, дефолт `:8189` bind 0.0.0.0): `GET /v1/models` (профили), `POST /v1/images/generations` (`{prompt, model?, size WxH?, n 1..8, seed?, steps?}`), `POST /v1/images/edits|variations` (multipart: image + prompt), `GET /v1/files/<name>`. Тонкая обёртка: конвертирует запросы в вызовы `arcctl gen|edit` (--profile/--out/--steps/--seed); ответ всегда и `b64_json`, и `url`; `size` у edits игнорируется (latent = размер референса); параллельные запросы сериализуются локом (общее тело workflow в arcctl); авторизации нет.
+- OpenAI-совместимый фасад — шлюз в контейнере `arcgenctl-api` (`core/py/gateway.py`, stdlib, host net, дефолт `:8189`): `GET /v1/models` (профили), `POST /v1/images/generations` (`{prompt, model?, size WxH?, n 1..8, seed?, steps?}`), `POST /v1/images/edits|variations` (multipart: image + prompt), `GET /v1/files/<name>`. Ходит к движку НАПРЯМУЮ (build wf через `qwen_wf.py` → `/prompt` → poll `/history` → `/view`) — контейнер на host net; результаты в `.data/output/api/`. Ответ всегда и `b64_json`, и `url`; `size` у edits игнорируется (latent = размер референса); авторизации нет. CLI-путь (`gen`/`edit`/`status`) ходит в тот же контейнер через `podman exec curl`; в dev-средах, где podman-хост не видит код репо, `probe_ensure` создаёт curl-only версию без шлюза.
 
 ## Обвязка arcctl (UX-паритет с genctl/TheNoise-стеком)
 - Команды как у genctl: `start <profile>` · `stop` · `status [--json]` · `profiles` · `pull` · `logs [-f -n]` · `watch` · `gen "..."` · `edit img.png "..."` · `api` · `mesh/video` (отказ — image-only) · `ui` · `doctor` · `uninstall [--purge-models --purge-image --yes]`.

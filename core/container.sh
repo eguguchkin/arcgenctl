@@ -4,17 +4,49 @@
 
 alpine_ensure() { alpine_present=1; "$PODMAN" image exists alpine:3 2>/dev/null || "$PODMAN" pull -q alpine:3 >/dev/null 2>&1 || die "podman pull alpine:3 failed"; }
 
-probe_ensure() { # probe-контейнер с curl; создаётся идемпотентно
+probe_run() { # полная версия контейнера: шлюз OpenAI (:8189) + curl-транспорт
+  local eport; eport=$(canon_get ARC_PORT); eport=${eport:-$ARC_PORT_DEFAULT}
+  "$PODMAN" run -d --name "$ARC_PROBE" --network host \
+    -e ARC_ENGINE_URL="http://127.0.0.1:$eport" \
+    ${ARC_API_PORT:+-e ARC_API_PORT=$ARC_API_PORT} \
+    -e ARC_FILES_DIR=/data/output/api \
+    -v "$STACK_DIR:/app:ro" -v "$OUTPUT_DIR:/data/output" \
+    alpine:3 sh -c 'apk add -q curl python3 && exec python3 /app/core/py/gateway.py' \
+    >/dev/null 2>&1 || die "gateway container failed to start — подробности: podman logs $ARC_PROBE"
+}
+
+probe_ensure() { # curl-транспорт для CLI; код репо виден podman-хосту — сразу полная версия
   if "$PODMAN" exec "$ARC_PROBE" curl --version >/dev/null 2>&1; then return 0; fi
   "$PODMAN" rm -f "$ARC_PROBE" >/dev/null 2>&1 || true
   alpine_ensure
-  "$PODMAN" run -d --name "$ARC_PROBE" --network host alpine:3 sh -c 'apk add -q curl && sleep infinity' >/dev/null 2>&1 || die "probe container failed to start"
+  if "$PODMAN" run --rm -v "$STACK_DIR:/app:ro" alpine:3 test -f /app/core/py/gateway.py >/dev/null 2>&1; then
+    probe_run
+  else
+    "$PODMAN" run -d --name "$ARC_PROBE" --network host alpine:3 sh -c 'apk add -q curl && sleep infinity' \
+      >/dev/null 2>&1 || die "probe container failed to start"
+  fi
   local i
   for i in $(seq 1 30); do
     "$PODMAN" exec "$ARC_PROBE" curl --version >/dev/null 2>&1 && return 0
     sleep 1
   done
   die "probe container has no curl (apk add failed)"
+}
+
+probe_upgrade() { # полный контейнер со шлюзом (cmd_api); код не виден хосту — явная ошибка
+  "$PODMAN" exec "$ARC_PROBE" python3 --version >/dev/null 2>&1 && return 0
+  if ! "$PODMAN" run --rm -v "$STACK_DIR:/app:ro" alpine:3 test -f /app/core/py/gateway.py >/dev/null 2>&1; then
+    die "шлюз недоступен: podman-хост не видит $STACK_DIR — запускай arcctl api из клона на хосте"
+  fi
+  "$PODMAN" rm -f "$ARC_PROBE" >/dev/null 2>&1 || true
+  alpine_ensure
+  probe_run
+  local i
+  for i in $(seq 1 60); do
+    "$PODMAN" exec "$ARC_PROBE" python3 --version >/dev/null 2>&1 && return 0
+    sleep 1
+  done
+  die "gateway container не поднялся — подробности: podman logs $ARC_PROBE"
 }
 
 image_ensure() { # pinned образ: локально есть — ок, нет — pull (явная фиксация версии)

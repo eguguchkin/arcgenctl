@@ -1,17 +1,19 @@
 #!/usr/bin/env python3
-"""OpenAI-совместимый шлюз (/v1/images/*) поверх arcctl/ComfyUI на Intel Arc B60.
+"""OpenAI-совместимый шлюз — работает ВНУТРИ контейнера arcgenctl-api (host net).
 
-Конвертирует стандартные запросы в вызовы ./arcctl gen|edit — профиль, веса,
-очередь и тайминги остаются в обвязке, здесь только HTTP. Только stdlib.
+Контейнер сам на сети хоста, поэтому движок доступен напрямую: build workflow
+(qwen_wf.py из примонтированного репо) → POST /prompt → poll /history → GET /view.
+Никаких podman-exec/stdin — они нужны только CLI-пути arcctl. stdlib only.
 
 Endpoints:
-  GET  /v1/models                     — доступные профили (можно передавать в "model")
+  GET  /v1/models                     — профили (можно передавать в "model")
   POST /v1/images/generations         — {prompt, model?, size "WxH"?, n?, seed?, steps?}
   POST /v1/images/edits               — multipart: image, prompt, (model?, seed?, steps?)
   POST /v1/images/variations          — то же, что edits (наш edit — инструкция+картинка)
   GET  /v1/files/<name>               — раздача результата (url в ответе)
 Ответ всегда содержит и b64_json, и url; size у edits игнорируется
 (выходной latent = размер референса — механика TextEncodeQwenImage21).
+Параллельные запросы — обычная очередь движка (prompt_id у каждого свой).
 """
 import argparse
 import base64
@@ -19,34 +21,125 @@ import json
 import os
 import re
 import subprocess
-import threading
 import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
 from email.parser import BytesParser
 from email.policy import default as email_policy
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
 
-REPO = Path(__file__).resolve().parents[2]
-ARCCTL = REPO / "arcctl"
-API_DIR = REPO / ".data" / "output" / "api"
+_HERE = os.path.dirname(os.path.abspath(__file__))
+_REPO = os.path.dirname(os.path.dirname(_HERE))  # /app в контейнере, корень репо в dev
+ENGINE = os.environ.get("ARC_ENGINE_URL", "http://127.0.0.1:8188").rstrip("/")
+PROFILES_DIR = os.environ.get("ARC_PROFILES_DIR", os.path.join(_REPO, "profiles"))
+WF_PY = os.environ.get("ARC_WF_PY", os.path.join(_REPO, "core", "py", "qwen_wf.py"))
+FILES_DIR = os.environ.get("ARC_FILES_DIR", os.path.join(_REPO, ".data", "output", "api"))
+DEFAULT_MODEL = os.environ.get("ARC_DEFAULT_MODEL", "qwen21-int8")
 SIZE_RE = re.compile(r"^(\d{3,4})x(\d{3,4})$")
 FILE_RE = re.compile(r"^/v1/files/([A-Za-z0-9._-]+)$")
 MAX_BODY = 64 << 20
-GEN_LOCK = threading.Lock()  # тело workflow — общий файл в arcctl; параллельные gen недопустимы
+POLL_TIMEOUT = 900
 
 
 def profiles():
     ids = []
-    for p in sorted((REPO / "profiles").glob("*.sh")):
-        m = re.search(r'^ARC_PROFILE_ID="?([\w-]+)', p.read_text(), re.M)
-        if m:
-            ids.append(m.group(1))
+    if os.path.isdir(PROFILES_DIR):
+        for p in sorted(os.listdir(PROFILES_DIR)):
+            if p.endswith(".sh"):
+                m = re.search(r'^ARC_PROFILE_ID="?([\w-]+)', open(os.path.join(PROFILES_DIR, p)).read(), re.M)
+                if m:
+                    ids.append(m.group(1))
     return ids
 
 
-def run_arcctl(args, timeout=900):
-    return subprocess.run([str(ARCCTL), *args], capture_output=True, text=True,
-                          timeout=timeout, cwd=REPO)
+def pget(pid, key):
+    """Простые KEY=value из файла профиля (без bash-семантики)."""
+    try:
+        text = open(os.path.join(PROFILES_DIR, pid + ".sh")).read()
+    except OSError:
+        return None
+    m = re.search(rf"^{key}=(.+)$", text, re.M)
+    return m.group(1).strip().strip('"').strip("'") if m else None
+
+
+def profile_params(pid):
+    return {
+        "cfg": float(pget(pid, "ARC_CFG") or 1.0),
+        "steps": int(pget(pid, "ARC_STEPS_DEFAULT") or 8),
+        "size": pget(pid, "ARC_SIZE_DEFAULT") or "1024x1024",
+        "dit": pget(pid, "ARC_DIT") or "qwen_image_2.1_turbo_int8_convrot.safetensors",
+    }
+
+
+class EngineError(Exception):
+    pass
+
+
+def engine(method, path, body=None, headers=None, timeout=60):
+    req = urllib.request.Request(ENGINE + path, data=body, headers=headers or {}, method=method)
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read()
+
+
+def build_wf(kind, prompt, seed, steps, cfg, dit, prefix, image=None, w=None, h=None):
+    argv = ["python3", WF_PY, kind, "--prompt", prompt, "--seed", str(seed),
+            "--steps", str(steps), "--cfg", str(cfg), "--dit", dit, "--prefix", prefix]
+    if w is not None:
+        argv += ["--w", str(w), "--h", str(h)]
+    if image:
+        argv += ["--image", image]
+    r = subprocess.run(argv, capture_output=True, text=True, timeout=60)
+    if r.returncode != 0:
+        raise EngineError("wf builder: " + (r.stderr.strip() or "unknown")[-400:])
+    return json.loads(r.stdout)
+
+
+def upload_image(filename, data):
+    b = "arcctl" + uuid.uuid4().hex
+    body = (f'--{b}\r\nContent-Disposition: form-data; name="image"; filename="{filename}"\r\n'
+            f'Content-Type: application/octet-stream\r\n\r\n').encode() + data + f"\r\n--{b}--\r\n".encode()
+    resp = engine("POST", "/upload/image", body, {"Content-Type": f"multipart/form-data; boundary={b}"}, 120)
+    return json.loads(resp).get("name")
+
+
+def generate(prompt, seed, steps, cfg, dit, w, h, prefix):
+    wf = build_wf("gen", prompt, seed, steps, cfg, dit, prefix, w=w, h=h)
+    return submit_and_fetch(wf)
+
+
+def edit(prompt, seed, steps, cfg, dit, filename, data, prefix):
+    uname = upload_image(filename, data)
+    if not uname:
+        raise EngineError("upload failed: пустой ответ движка")
+    wf = build_wf("edit", prompt, seed, steps, cfg, dit, prefix, image=uname)
+    return submit_and_fetch(wf)
+
+
+def submit_and_fetch(wf):
+    resp = json.loads(engine("POST", "/prompt", json.dumps(wf).encode(),
+                             {"Content-Type": "application/json"}, 60))
+    if resp.get("node_errors"):
+        raise EngineError("workflow rejected: " + json.dumps(resp["node_errors"])[:800])
+    pid = resp["prompt_id"]
+    deadline = time.time() + POLL_TIMEOUT
+    while time.time() < deadline:
+        h = json.loads(engine("GET", f"/history/{pid}"))
+        e = h.get(pid) or {}
+        st = (e.get("status") or {}).get("status_str")
+        if st == "success":
+            for o in (e.get("outputs") or {}).values():
+                for im in o.get("images") or []:
+                    q = ("?filename=" + urllib.parse.quote(im.get("filename", ""))
+                         + "&subfolder=" + urllib.parse.quote(im.get("subfolder", ""))
+                         + "&type=output")
+                    return engine("GET", "/view" + q, timeout=120)
+            raise EngineError("в outputs нет изображения")
+        if st == "error":
+            raise EngineError("execution failed: " + json.dumps((e.get("status") or {}).get("messages", []))[:800])
+        time.sleep(1.5)
+    raise EngineError(f"timeout {POLL_TIMEOUT}s — задача не завершилась ({pid})")
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -81,11 +174,12 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         m = FILE_RE.match(self.path)
+        f = os.path.join(FILES_DIR, m.group(1)) if m else None
         if self.path == "/v1/models":
             data = [{"id": i, "object": "model", "owned_by": "arcgenctl"} for i in profiles()]
             self._json(200, {"object": "list", "data": data})
-        elif m and (API_DIR / m.group(1)).is_file():
-            b = (API_DIR / m.group(1)).read_bytes()
+        elif f and os.path.isfile(f):
+            b = open(f, "rb").read()
             self.send_response(200)
             self.send_header("Content-Type", "image/png")
             self.send_header("Content-Length", str(len(b)))
@@ -106,8 +200,10 @@ class Handler(BaseHTTPRequestHandler):
             self._error(400, str(e))
         except EngineError as e:
             self._error(503, str(e))
+        except (urllib.error.URLError, ConnectionError, TimeoutError) as e:
+            self._error(503, f"engine unreachable ({ENGINE}): {e}")
         except subprocess.TimeoutExpired:
-            self._error(504, "generation timed out (900s)")
+            self._error(504, "wf builder timed out")
         except Exception as e:
             self._error(500, f"{type(e).__name__}: {e}")
 
@@ -116,13 +212,13 @@ class Handler(BaseHTTPRequestHandler):
     def _profile(self, model):
         ids = profiles()
         if not model or model == "active":
-            return None
+            return DEFAULT_MODEL
         if model in ids:
             return model
         raise ValueError(f"unknown model '{model}' — available: {', '.join(ids)}")
 
     def _common(self, req):
-        p = self._profile(req.get("model"))
+        pid = self._profile(req.get("model"))
         seed, steps = req.get("seed"), req.get("steps")
         for name, v, hi in (("seed", seed, 2**47), ("steps", steps, 100)):
             if v in (None, ""):
@@ -140,14 +236,14 @@ class Handler(BaseHTTPRequestHandler):
         size = req.get("size")
         if size is not None and not SIZE_RE.match(str(size)):
             raise ValueError("size must be WxH, e.g. 1024x1024")
-        return p, seed, steps, size
+        return pid, seed, steps, size
 
-    def _emit(self, outs, model, t0):
+    def _emit(self, names, model, t0):
         data = []
-        for f in outs:
-            b = f.read_bytes()
-            data.append({"b64_json": base64.b64encode(b).decode(), "url": self._url(f.name)})
-        self._json(200, {"created": int(time.time()), "model": model or "active",
+        for n in names:
+            b = open(os.path.join(FILES_DIR, n), "rb").read()
+            data.append({"b64_json": base64.b64encode(b).decode(), "url": self._url(n)})
+        self._json(200, {"created": int(time.time()), "model": model,
                          "data": data, "usage": {"total_seconds": round(time.time() - t0, 1)}})
 
     # --- handlers ---
@@ -158,41 +254,37 @@ class Handler(BaseHTTPRequestHandler):
         prompt = req.get("prompt")
         if not isinstance(prompt, str) or not prompt.strip():
             raise ValueError("prompt is required")
-        profile, seed, steps, size = self._common(req)
+        pid, seed, steps, size = self._common(req)
+        p = profile_params(pid)
+        steps = steps or p["steps"]
+        size = size or p["size"]
+        w, h = (int(x) for x in str(size).split("x"))
         n = req.get("n") or 1
         if not isinstance(n, int) or not 1 <= n <= 8:
             raise ValueError("n must be an integer 1..8")
-        with GEN_LOCK:
-            outs = []
-            for i in range(n):
-                out = API_DIR / f"gen-{time.time_ns()}.png"
-                a = ["gen", prompt, "--out", str(out)]
-                if profile:
-                    a += ["--profile", profile]
-                if size:
-                    a += ["--size", str(size)]
-                if steps is not None:
-                    a += ["--steps", str(steps)]
-                if seed is not None:
-                    a += ["--seed", str(seed + i)]
-                r = run_arcctl(a)
-                if r.returncode != 0 or not out.is_file():
-                    raise EngineError((r.stderr.strip() or r.stdout.strip() or "arcctl gen failed")[-500:])
-                outs.append(out)
-        self._emit(outs, profile, t0)
+        names = []
+        for i in range(n):
+            s = seed if seed is not None else int.from_bytes(os.urandom(6), "big")
+            png = generate(prompt, s + i, steps, p["cfg"], p["dit"], w, h, f"api/gen-{time.time_ns()}")
+            name = f"gen-{time.time_ns()}.png"
+            open(os.path.join(FILES_DIR, name), "wb").write(png)
+            names.append(name)
+        self._emit(names, pid, t0)
 
     def _edit(self):
         t0 = time.time()
         msg = BytesParser(policy=email_policy).parsebytes(
             b"Content-Type: " + self.headers.get("Content-Type", "").encode() + b"\r\n\r\n" + self._body())
-        fields, image = {}, None
+        fields, image, filename = {}, None, None
         try:
             for part in msg.iter_parts():
-                name = part.get_param("name", header="content-disposition")
                 if part.get_filename() and image is None:
                     image = part.get_payload(decode=True)
-                elif name:
-                    fields[name] = (part.get_payload(decode=True) or b"").decode(errors="replace")
+                    filename = part.get_filename()
+                else:
+                    name = part.get_param("name", header="content-disposition")
+                    if name:
+                        fields[name] = (part.get_payload(decode=True) or b"").decode(errors="replace")
         except Exception as e:
             raise ValueError(f"bad multipart body: {e}")
         prompt = fields.get("prompt", "").strip()
@@ -200,38 +292,24 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError("image file is required (multipart field 'image')")
         if not prompt:
             raise ValueError("prompt (instruction) is required")
-        req = {k: v for k, v in fields.items() if k != "prompt"}
-        profile, seed, steps, _ = self._common(req)  # size игнорируется: latent = размер референса
-        with GEN_LOCK:
-            src = API_DIR / f"edit-in-{time.time_ns()}"
-            src.write_bytes(image)
-            out = API_DIR / f"edit-{time.time_ns()}.png"
-            a = ["edit", str(src), prompt, "--out", str(out)]
-            if profile:
-                a += ["--profile", profile]
-            if steps is not None:
-                a += ["--steps", str(steps)]
-            if seed is not None:
-                a += ["--seed", str(seed)]
-            r = run_arcctl(a)
-            src.unlink(missing_ok=True)
-            if r.returncode != 0 or not out.is_file():
-                raise EngineError((r.stderr.strip() or r.stdout.strip() or "arcctl edit failed")[-500:])
-        self._emit([out], profile, t0)
-
-
-class EngineError(Exception):
-    pass
+        pid, seed, steps, _ = self._common(fields)  # size игнорируется: latent = размер референса
+        p = profile_params(pid)
+        steps = steps or p["steps"]
+        s = seed if seed is not None else int.from_bytes(os.urandom(6), "big")
+        png = edit(prompt, s, steps, p["cfg"], p["dit"], filename, image, f"api/edit-{time.time_ns()}")
+        name = f"edit-{time.time_ns()}.png"
+        open(os.path.join(FILES_DIR, name), "wb").write(png)
+        self._emit([name], pid, t0)
 
 
 def main():
-    ap = argparse.ArgumentParser(description="arcctl OpenAI-compatible image gateway")
+    ap = argparse.ArgumentParser(description="arcctl OpenAI-compatible image gateway (in-container)")
     ap.add_argument("--port", type=int, default=int(os.environ.get("ARC_API_PORT", "8189")))
     ap.add_argument("--bind", default=os.environ.get("ARC_API_BIND", "0.0.0.0"))
     args = ap.parse_args()
-    API_DIR.mkdir(parents=True, exist_ok=True)
-    print(f"arcctl api: http://{args.bind}:{args.port}/v1 — generations/edits/models/files "
-          f"(Ctrl+C — останов; стек поднимается отдельно: arcctl start)", flush=True)
+    os.makedirs(FILES_DIR, exist_ok=True)
+    print(f"arcctl api: http://{args.bind}:{args.port}/v1 — generations/edits/models/files; "
+          f"engine={ENGINE}", flush=True)
     ThreadingHTTPServer((args.bind, args.port), Handler).serve_forever()
 
 

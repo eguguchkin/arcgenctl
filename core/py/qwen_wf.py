@@ -15,10 +15,9 @@ DIT = "qwen_image_2.1_turbo_int8_convrot.safetensors"
 TE = "qwen3vl_8b_int8_convrot.safetensors"
 VAE = "qwen_image_2.1_vae_bf16.safetensors"
 
-
 def _base(args):
     return {
-        "1": {"class_type": "UNETLoader", "inputs": {"unet_name": DIT, "weight_dtype": "default"}},
+        "1": {"class_type": "UNETLoader", "inputs": {"unet_name": args.dit, "weight_dtype": "default"}},
         "2": {"class_type": "QwenImage21Cache", "inputs": {"model": ["1", 0], "device": "auto", "dtype": "default"}},
         "3": {"class_type": "CLIPLoader", "inputs": {"clip_name": TE, "type": "qwen_image"}},
         "5": {"class_type": "VAELoader", "inputs": {"vae_name": VAE}},
@@ -71,6 +70,7 @@ def main():
     p.add_argument("--seed", type=int, required=True)
     p.add_argument("--steps", type=int, default=8)
     p.add_argument("--cfg", type=float, default=1.0)
+    p.add_argument("--dit", default=DIT)  # файл DiT из профиля (turbo/base)
     p.add_argument("--prefix", default="arcctl/gen")
     p.add_argument("--w", type=int, default=1024)
     p.add_argument("--h", type=int, default=1024)
