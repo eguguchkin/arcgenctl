@@ -392,11 +392,11 @@ cmd_doctor() {
   else
     echo "[$warn] autostart: юнита нет — arcctl start установит"
   fi
-  if "$PODMAN" run --rm -v /var/lib/systemd/linger:/l:ro alpine:3 sh -c '
-      ls /l/ 2>/dev/null | grep -q "$(id -un)"' >/dev/null 2>&1; then
+  local lun; lun=$(id -un) # внутри alpine id -un = "root" — имя хоста передаём снаружи
+  if "$PODMAN" run --rm -v /var/lib/systemd/linger:/l:ro alpine:3 sh -c 'ls /l/ 2>/dev/null | grep -q "$0"' "$lun" >/dev/null 2>&1; then
     echo "[$ok] linger: включён — user-юниты стартуют при ребуте без логина"
   else
-    echo "[$warn] linger: выключен — до ребута без логина юниты не стартуют: sudo loginctl enable-linger $(id -un)"
+    echo "[$warn] linger: выключен — до ребута без логина юниты не стартуют: sudo loginctl enable-linger $lun"
   fi
   echo
   echo "VRAM-gate: веса 16.1 GiB resident на 23.3 GiB usable (B60) — помещаются всегда, гейт не блокирует."
