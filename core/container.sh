@@ -45,9 +45,10 @@ weights_fetch() { # докачать отсутствующие веса с HF (
   return $rc
 }
 
-container_state() { # running|exited|missing
+container_state() { # running|exited|missing; legacy-имя считается до перехода
   local s
   s=$("$PODMAN" ps -a --filter "name=^$ARC_CONTAINER$" --format '{{.State}}' 2>/dev/null | head -1)
+  [ -n "$s" ] || s=$("$PODMAN" ps -a --filter "name=^$ARC_CONTAINER_LEGACY$" --format '{{.State}}' 2>/dev/null | head -1)
   [ -n "$s" ] || s=missing
   echo "$s"
 }
@@ -62,8 +63,11 @@ container_down_legacy() {
   "$PODMAN" rm -f "$ARC_CONTAINER_LEGACY" >/dev/null 2>&1 || true
 }
 
-running_profile() { # профиль работающего контейнера из label; пусто — контейнер без label
-  "$PODMAN" inspect --format '{{index .Labels "arcgenctl.profile"}}' "$ARC_CONTAINER" 2>/dev/null | head -1
+running_profile() { # профиль работающего контейнера из label; пусто — старый контейнер без label
+  local l
+  l=$("$PODMAN" inspect --format '{{index .Labels "arcgenctl.profile"}}' "$ARC_CONTAINER" 2>/dev/null | head -1)
+  [ -n "$l" ] || l=$("$PODMAN" inspect --format '{{index .Labels "arcgenctl.profile"}}' "$ARC_CONTAINER_LEGACY" 2>/dev/null | head -1)
+  echo "$l"
 }
 
 api_call() { # api_call <port> <full-url> [curl args...] — caller передаёт ПОЛНЫЙ URL
@@ -108,7 +112,7 @@ container_up() { # контейнер с pinned образом; порты/ма�
 }
 
 container_down() {
-  "$PODMAN" rm -f "$ARC_CONTAINER" >/dev/null 2>&1 || true
+  "$PODMAN" rm -f "$ARC_CONTAINER" "$ARC_CONTAINER_LEGACY" >/dev/null 2>&1 || true
 }
 
 # Purpose: сабмит workflow → поллинг history → выкачивание PNG. Не pure.
