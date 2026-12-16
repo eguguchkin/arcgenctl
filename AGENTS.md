@@ -39,8 +39,8 @@
 - Отличия от genctl: автостарта нет — обвязка живёт в OCBOX-контейнере и работает с podman через remote-сокет, доступа к systemd хоста нет, поэтому старт всегда явный (на хосте автостарт делается systemd user unit / Quadlet — могу добавить по запросу); watch — поток-режим (у ComfyUI нет /jobs).
 
 ## Клоны для чтения кода (/workspace/)
-ComfyUI · llm-scaler (omni/, omni_xpu_kernel) · ComfyUI-ARC-BMG-XPU-Turbo · comfy-kitchen-xpu · pytorch · intel-arc-local-ai.
-Эталонные замеры: `/workspace/intel-arc-local-ai/docs/comfyui-capability.en.md` — **B60: 0.64 с/шаг (int8, 1280×720, 25 шагов), steady 18.1 с**, Qwen-2.1 int8 16.1 GiB resident, 0 offload.
+ComfyUI · llm-scaler (omni/, omni_xpu_kernel) · comfy-kitchen-xpu. Удалены как ненужные (2026-12-16): pytorch, ComfyUI-ARC-BMG-XPU-Turbo (вердикт в notes.md), intel-arc-local-ai (цифры выписаны в bench.md).
+Эталонные замеры: github.com/lygsam75-buddy/intel-arc-local-ai (перекачивается по надобности) — **B60: 0.64 с/шаг (int8, 1280×720, 25 шагов), steady 18.1 с**, Qwen-2.1 int8 16.1 GiB resident, 0 offload.
 
 ## Уроки сессии (носится с собой)
 - Непроверенные чужие цифры помечать как secondhand, не как замеры (инцидент «arcint 4×» — цифра оказалась несуществующей).
