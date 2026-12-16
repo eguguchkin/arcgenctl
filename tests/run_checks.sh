@@ -8,18 +8,18 @@ step() { printf '%s... ' "$1"; }
 ok() { echo "ok"; }
 bad() { echo "FAIL"; fail=1; }
 
-step "bash -n genctl + core"
-bash -n genctl core/*.sh && ok || bad
+step "bash -n arcgenctl + core"
+bash -n arcgenctl core/*.sh && ok || bad
 
 step "usage prints command list"
-out=$(./genctl 2>&1 || true)
+out=$(./arcgenctl 2>&1 || true)
 echo "$out" | grep -q "start <profile>" && echo "$out" | grep -q "uninstall" && ok || bad
 
 step "profiles table"
-./genctl profiles | grep -q "qwen21-int8" && ok || bad
+./arcgenctl profiles | grep -q "qwen21-int8" && ok || bad
 
 step "unknown command refused"
-if ./genctl frobnicate >/dev/null 2>&1; then bad; else ok; fi
+if ./arcgenctl frobnicate >/dev/null 2>&1; then bad; else ok; fi
 
 step "wf builder: gen 1024² valid JSON, 12 nodes, latent from encode node"
 python3 core/py/qwen_wf.py gen --prompt "t" --seed 1 --steps 8 --w 1024 --h 1024 > /tmp/wf_gen.json 2>/dev/null

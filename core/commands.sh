@@ -1,22 +1,22 @@
 # ── commands.sh: пользовательские команды ───────────────────────────────────
-# Контракты UX повторяют genctl (TheNoise-версия): gen/edit работают только
+# Контракты UX повторяют arcgenctl (TheNoise-версия): gen/edit работают только
 # через живой сервер (старт — всегда явный шаг), результат в out/, печатается
 # resolved seed и длительность. Отклонения от genctl помечены в usage.
 
 _require_live_server() { # _require_live_server <active-profile> [port]
   local active="$1" port="${2:-8188}"
   if ! container_running; then
-    die "сервер не запущен — стартуй явно: genctl start ${active:-qwen21-int8} (загрузка весов ~1 мин, потому старт всегда явный)"
+    die "сервер не запущен — стартуй явно: arcgenctl start ${active:-qwen21-int8} (загрузка весов ~1 мин, потому старт всегда явный)"
   fi
-  api_alive "$port" || die "контейнер жив, но API на $port не отвечает — genctl status; logs: genctl logs"
+  api_alive "$port" || die "контейнер жив, но API на $port не отвечает — arcgenctl status; logs: arcgenctl logs"
 }
 
 _require_medium_image() { # mesh/video на image-профиле — честный отказ
-  [ "$GENCTL_MEDIUM" = "image" ] || die "profile '$GENCTL_PROFILE_ID' — не image-профиль"
+  [ "$ARC_MEDIUM" = "image" ] || die "profile '$ARC_PROFILE_ID' — не image-профиль"
 }
 
 cmd_start() {
-  local usage='usage: genctl start <profile> [--port N] [--bind A] [--no-autostart] [--yes] [--hf-token T]'
+  local usage='usage: arcgenctl start <profile> [--port N] [--bind A] [--no-autostart] [--yes] [--hf-token T]'
   local pid="" port="" bind="" hf_token=""
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -32,8 +32,8 @@ cmd_start() {
   [ -n "$pid" ] || die "$usage"
   load_profile "$pid"
   [ -z "$hf_token" ] || echo "note: HF-токен профилю не нужен (веса — публичные или уже на хосте)"
-  port="${port:-$GENCTL_PORT_DEFAULT}"
-  bind="${bind:-$GENCTL_BIND_DEFAULT}"
+  port="${port:-$ARC_PORT_DEFAULT}"
+  bind="${bind:-$ARC_BIND_DEFAULT}"
   isint "$port" || die "start: --port is not a number"
 
   echo "[1/6] preflight..."
@@ -43,18 +43,18 @@ cmd_start() {
   "$PODMAN" run --rm --device /dev/dri alpine:3 ls /dev/dri >/dev/null 2>&1 ||
     die "GPU /dev/dri недоступна на podman-хосте"
   echo "[2/6] weights + image..."
-  if weights_list_ok "$GENCTL_WEIGHTS"; then
-    echo "  weights ok (host: $GENCTL_MODELS_HOST)"
+  if weights_list_ok "$ARC_WEIGHTS"; then
+    echo "  weights ok (host: $ARC_MODELS_HOST)"
   else
-    weights_fetch "$GENCTL_WEIGHTS" "$GENCTL_WEIGHTS_HF" || die "загрузка весов не удалась — повтори: genctl pull $pid"
+    weights_fetch "$ARC_WEIGHTS" "$ARC_WEIGHTS_HF" || die "загрузка весов не удалась — повтори: arcgenctl pull $pid"
   fi
   image_ensure
   echo "[3/6] container..."
   if container_running; then
     local cur
-    cur=$(canon_get GENCTL_PROFILE)
+    cur=$(canon_get ARC_PROFILE)
     if [ "$cur" = "$pid" ]; then
-      die "уже запущен ($GENCTL_CONTAINER, профиль $pid) — перезапуск того же профиля явный: genctl stop && genctl start $pid"
+      die "уже запущен ($ARC_CONTAINER, профиль $pid) — перезапуск того же профиля явный: arcgenctl stop && arcgenctl start $pid"
     fi
     echo "auto-switch: ${cur:-<?>} → $pid — останавливаю текущий стек (перезагрузка весов ~1.5 мин)..."
     container_down
@@ -67,37 +67,37 @@ cmd_start() {
   local i
   for i in $(seq 1 150); do
     api_alive "$port" && break
-    container_running || die "контейнер умер при старте — подробности: genctl logs"
+    container_running || die "контейнер умер при старте — подробности: arcgenctl logs"
     sleep 2
   done
-  api_alive "$port" || die "API не поднялся за 300s — подробности: genctl logs"
-  echo "[5/6] smoke generation (lighthouse, 1024², ${GENCTL_STEPS_DEFAULT} steps)..."
+  api_alive "$port" || die "API не поднялся за 300s — подробности: arcgenctl logs"
+  echo "[5/6] smoke generation (lighthouse, 1024², ${ARC_STEPS_DEFAULT} steps)..."
   local out="$OUTPUT_DIR/smoke-$(ts).png" body="$DATA_DIR/.smoke.json" t0 dt
   python3 "$STACK_DIR/core/py/qwen_wf.py" gen \
-    --prompt "$GENCTL_SMOKE_PROMPT" --seed 20061215 \
-    --steps "$GENCTL_STEPS_DEFAULT" --cfg "$GENCTL_CFG" \
-    --w 1024 --h 1024 --prefix "genctl/smoke" > "$body"
+    --prompt "$ARC_SMOKE_PROMPT" --seed 20061215 \
+    --steps "$ARC_STEPS_DEFAULT" --cfg "$ARC_CFG" \
+    --w 1024 --h 1024 --prefix "arcgenctl/smoke" > "$body"
   t0=$(date +%s)
   submit_fetch "$port" "$body" "$out" 600
   dt=$(( $(date +%s) - t0 ))
   echo "  smoke ok: $out (${dt}s)"
   echo "[6/6] canon..."
-  canon_set GENCTL_PROFILE "$GENCTL_PROFILE_ID"
-  canon_set GENCTL_PORT "$port"
-  canon_set GENCTL_BIND "$bind"
-  log_line "start profile=$GENCTL_PROFILE_ID port=$port bind=$bind"
+  canon_set ARC_PROFILE "$ARC_PROFILE_ID"
+  canon_set ARC_PORT "$port"
+  canon_set ARC_BIND "$bind"
+  log_line "start profile=$ARC_PROFILE_ID port=$port bind=$bind"
   echo
   echo "Ready: API http://127.0.0.1:$port (bind $bind)"
-  echo "  gen:  ./genctl gen \"промпт\" [--out F] [--steps N] [--seed N] [--size WxH]"
-  echo "  edit: ./genctl edit img.png \"инструкция\" [--out F] [--steps N] [--seed N]"
-  echo "note: автостарта нет (podman-remote) — после перезагрузки хоста нужен явный genctl start"
+  echo "  gen:  ./arcgenctl gen \"промпт\" [--out F] [--steps N] [--seed N] [--size WxH]"
+  echo "  edit: ./arcgenctl edit img.png \"инструкция\" [--out F] [--steps N] [--seed N]"
+  echo "note: автостарта нет (podman-remote) — после перезагрузки хоста нужен явный arcgenctl start"
 }
 
 cmd_stop() {
   load_profile "$(_active_profile)"
   if container_running; then
     container_down
-    echo "stopped ($GENCTL_CONTAINER)"
+    echo "stopped ($ARC_CONTAINER)"
   else
     container_down
     echo "already down"
@@ -107,13 +107,13 @@ cmd_stop() {
 
 cmd_status() {
   local json_mode=""
-  [ "${1:-}" = "--json" ] || { [ $# -eq 0 ] || die "usage: genctl status [--json]"; }
+  [ "${1:-}" = "--json" ] || { [ $# -eq 0 ] || die "usage: arcgenctl status [--json]"; }
   [ "${1:-}" = "--json" ] && json_mode=1
   load_profile "$(_active_profile)"
   local active port st api="down" queue="{}" stats="{}"
-  active=$(canon_get GENCTL_PROFILE)
-  [ -n "$active" ] || active="(не записан — genctl start <profile>)"
-  port=$(canon_get GENCTL_PORT); [ -n "$port" ] || port="$GENCTL_PORT_DEFAULT"
+  active=$(canon_get ARC_PROFILE)
+  [ -n "$active" ] || active="(не записан — arcgenctl start <profile>)"
+  port=$(canon_get ARC_PORT); [ -n "$port" ] || port="$ARC_PORT_DEFAULT"
   st=$(container_state)
   if [ "$st" = "running" ] && api_alive "$port"; then
     api="up"
@@ -134,7 +134,7 @@ except Exception: print(0)')"
     return 0
   fi
   echo "profile:   $active"
-  echo "container: $st ($GENCTL_CONTAINER)"
+  echo "container: $st ($ARC_CONTAINER)"
   echo "api:       $api (port $port)"
   if [ "$api" = "up" ]; then
     printf '%s' "$stats" | python3 -c '
@@ -156,7 +156,7 @@ except Exception: print(0)')"
 }
 
 cmd_pull() {
-  local usage='usage: genctl pull <profile> [--hf-token T]'
+  local usage='usage: arcgenctl pull <profile> [--hf-token T]'
   local pid="" hf_token=""
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -165,17 +165,17 @@ cmd_pull() {
     *) [ -z "$pid" ] || die "$usage"; pid="$1"; shift ;;
     esac
   done
-  [ -n "$pid" ] || { pid=$(canon_get GENCTL_PROFILE); [ -n "$pid" ] || pid=qwen21-int8; }
+  [ -n "$pid" ] || { pid=$(canon_get ARC_PROFILE); [ -n "$pid" ] || pid=qwen21-int8; }
   [ -z "$hf_token" ] || echo "note: HF-токен профилю не нужен"
   load_profile "$pid"
   alpine_ensure
-  if weights_list_ok "$GENCTL_WEIGHTS"; then
-    echo "weights ok (host: $GENCTL_MODELS_HOST)"
+  if weights_list_ok "$ARC_WEIGHTS"; then
+    echo "weights ok (host: $ARC_MODELS_HOST)"
   else
-    weights_fetch "$GENCTL_WEIGHTS" "$GENCTL_WEIGHTS_HF" || die "загрузка весов не удалась"
+    weights_fetch "$ARC_WEIGHTS" "$ARC_WEIGHTS_HF" || die "загрузка весов не удалась"
   fi
   image_ensure
-  echo "image ok: $GENCTL_IMAGE"
+  echo "image ok: $ARC_IMAGE"
 }
 
 cmd_logs() {
@@ -183,21 +183,21 @@ cmd_logs() {
   while [ $# -gt 0 ]; do
     case "$1" in
     -f) follow=1 ;;
-    -n) [ $# -ge 2 ] || die "usage: genctl logs [-f] [-n N]"; n="$2"; isint "$n" || die "logs: -n is not a number"; shift 2 ;;
-    *) die "usage: genctl logs [-f] [-n N]" ;;
+    -n) [ $# -ge 2 ] || die "usage: arcgenctl logs [-f] [-n N]"; n="$2"; isint "$n" || die "logs: -n is not a number"; shift 2 ;;
+    *) die "usage: arcgenctl logs [-f] [-n N]" ;;
     esac
     shift
   done
   load_profile "$(_active_profile)"
   if [ -n "$follow" ]; then
-    exec "$PODMAN" logs -f --tail "$n" "$GENCTL_CONTAINER" 2>/dev/null
+    exec "$PODMAN" logs -f --tail "$n" "$ARC_CONTAINER" 2>/dev/null
   else
-    "$PODMAN" logs --tail "$n" "$GENCTL_CONTAINER" 2>/dev/null
+    "$PODMAN" logs --tail "$n" "$ARC_CONTAINER" 2>/dev/null
   fi
 }
 
 cmd_watch() {
-  local usage='usage: genctl watch [--interval N]'
+  local usage='usage: arcgenctl watch [--interval N]'
   local interval=2
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -207,7 +207,7 @@ cmd_watch() {
   done
   load_profile "$(_active_profile)"
   local port
-  port=$(canon_get GENCTL_PORT); [ -n "$port" ] || port="$GENCTL_PORT_DEFAULT"
+  port=$(canon_get ARC_PORT); [ -n "$port" ] || port="$ARC_PORT_DEFAULT"
   echo "watch (Ctrl-C — выход; упрощённый поток-режим вместо TUI genctl):"
   trap 'exit 0' INT
   local st api run pend last
@@ -225,7 +225,7 @@ except Exception: print("?")' 2>/dev/null)
 try: print(len(json.load(sys.stdin).get("queue_pending") or []))
 except Exception: print("?")' 2>/dev/null)
     fi
-    last=$("$PODMAN" logs --tail 60 "$GENCTL_CONTAINER" 2>/dev/null | grep -o 'Prompt executed in [0-9.]* seconds' | tail -1)
+    last=$("$PODMAN" logs --tail 60 "$ARC_CONTAINER" 2>/dev/null | grep -o 'Prompt executed in [0-9.]* seconds' | tail -1)
     printf '%s  container=%-8s api=%-4s queue(run=%s pend=%s)  %s\n' \
       "$(date +%T)" "$st" "$api" "$run" "$pend" "$last"
     sleep "$interval"
@@ -233,7 +233,7 @@ except Exception: print("?")' 2>/dev/null)
 }
 
 cmd_gen() {
-  local usage='usage: genctl gen "prompt" [--profile P] [--out F] [--steps N] [--seed N] [--size WxH]'
+  local usage='usage: arcgenctl gen "prompt" [--profile P] [--out F] [--steps N] [--seed N] [--size WxH]'
   local prompt="" want_profile="" out="" steps="" seed="" size=""
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -248,17 +248,17 @@ cmd_gen() {
   done
   [ -n "$prompt" ] || die "$usage"
   local active port
-  active=$(canon_get GENCTL_PROFILE)
+  active=$(canon_get ARC_PROFILE)
   [ -n "$active" ] || active=qwen21-int8
   [ -z "$want_profile" ] || [ "$want_profile" = "$active" ] ||
-    die "сервер исполняет профиль '$active', запрошен '$want_profile' — genctl stop && genctl start $want_profile"
+    die "сервер исполняет профиль '$active', запрошен '$want_profile' — arcgenctl stop && arcgenctl start $want_profile"
   load_profile "$active"
   _require_medium_image
-  port=$(canon_get GENCTL_PORT); [ -n "$port" ] || port="$GENCTL_PORT_DEFAULT"
+  port=$(canon_get ARC_PORT); [ -n "$port" ] || port="$ARC_PORT_DEFAULT"
   _require_live_server "$active" "$port"
 
-  steps="${steps:-$GENCTL_STEPS_DEFAULT}"
-  size="${size:-$GENCTL_SIZE_DEFAULT}"
+  steps="${steps:-$ARC_STEPS_DEFAULT}"
+  size="${size:-$ARC_SIZE_DEFAULT}"
   local w="${size%x*}" h="${size#*x}"
   isint "$w" && isint "$h" || die "gen: --size expects WxH, e.g. 1024x1024 (got '$size')"
   [ "$w" -ge 256 ] && [ "$w" -le 2560 ] && [ "$h" -ge 256 ] && [ "$h" -le 2560 ] ||
@@ -269,8 +269,8 @@ cmd_gen() {
 
   local body="$DATA_DIR/.gen.json" t0 dt
   python3 "$STACK_DIR/core/py/qwen_wf.py" gen \
-    --prompt "$prompt" --seed "$seed" --steps "$steps" --cfg "$GENCTL_CFG" \
-    --w "$w" --h "$h" --prefix "genctl/gen-$(ts)" > "$body"
+    --prompt "$prompt" --seed "$seed" --steps "$steps" --cfg "$ARC_CFG" \
+    --w "$w" --h "$h" --prefix "arcgenctl/gen-$(ts)" > "$body"
   t0=$(date +%s)
   submit_fetch "$port" "$body" "$out" 900
   dt=$(( $(date +%s) - t0 ))
@@ -279,7 +279,7 @@ cmd_gen() {
 }
 
 cmd_edit() {
-  local usage='usage: genctl edit <image> "instruction" [--profile P] [--out F] [--steps N] [--seed N]'
+  local usage='usage: arcgenctl edit <image> "instruction" [--profile P] [--out F] [--steps N] [--seed N]'
   local image="" prompt="" want_profile="" out="" steps="" seed=""
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -302,16 +302,16 @@ cmd_edit() {
   *) die "edit: '$image' не png/jpg/webp" ;;
   esac
   local active port
-  active=$(canon_get GENCTL_PROFILE)
+  active=$(canon_get ARC_PROFILE)
   [ -n "$active" ] || active=qwen21-int8
   [ -z "$want_profile" ] || [ "$want_profile" = "$active" ] ||
-    die "сервер исполняет профиль '$active', запрошен '$want_profile' — genctl stop && genctl start $want_profile"
+    die "сервер исполняет профиль '$active', запрошен '$want_profile' — arcgenctl stop && arcgenctl start $want_profile"
   load_profile "$active"
   _require_medium_image
-  port=$(canon_get GENCTL_PORT); [ -n "$port" ] || port="$GENCTL_PORT_DEFAULT"
+  port=$(canon_get ARC_PORT); [ -n "$port" ] || port="$ARC_PORT_DEFAULT"
   _require_live_server "$active" "$port"
 
-  steps="${steps:-$GENCTL_STEPS_DEFAULT}"
+  steps="${steps:-$ARC_STEPS_DEFAULT}"
   [ -n "$seed" ] || seed=$(python3 -c 'import secrets; print(secrets.randbits(47))')
   [ -n "$out" ] || out="$OUTPUT_DIR/edit-$(ts).png"
   mkdir -p "$(dirname "$out")"
@@ -324,8 +324,8 @@ cmd_edit() {
 
   local body="$DATA_DIR/.edit.json" t0 dt
   python3 "$STACK_DIR/core/py/qwen_wf.py" edit \
-    --prompt "$prompt" --seed "$seed" --steps "$steps" --cfg "$GENCTL_CFG" \
-    --image "$uname" --prefix "genctl/edit-$(ts)" > "$body"
+    --prompt "$prompt" --seed "$seed" --steps "$steps" --cfg "$ARC_CFG" \
+    --image "$uname" --prefix "arcgenctl/edit-$(ts)" > "$body"
   t0=$(date +%s)
   submit_fetch "$port" "$body" "$out" 900
   dt=$(( $(date +%s) - t0 ))
@@ -335,41 +335,41 @@ cmd_edit() {
 
 cmd_mesh() {
   load_profile "$(_active_profile)"
-  die "profile '$GENCTL_PROFILE_ID' — image-only (gen+edit); mesh нужен hunyuan3d-профиль, которого в этом стеке нет"
+  die "profile '$ARC_PROFILE_ID' — image-only (gen+edit); mesh нужен hunyuan3d-профиль, которого в этом стеке нет"
 }
 
 cmd_video() {
   load_profile "$(_active_profile)"
-  die "profile '$GENCTL_PROFILE_ID' — image-only (gen+edit); video нужен wan/ltx-профиль, которого в этом стеке нет"
+  die "profile '$ARC_PROFILE_ID' — image-only (gen+edit); video нужен wan/ltx-профиль, которого в этом стеке нет"
 }
 
 cmd_ui() {
   load_profile "$(_active_profile)"
   local port
-  port=$(canon_get GENCTL_PORT); [ -n "$port" ] || port="$GENCTL_PORT_DEFAULT"
+  port=$(canon_get ARC_PORT); [ -n "$port" ] || port="$ARC_PORT_DEFAULT"
   echo "http://127.0.0.1:$port — web-UI встроен в движок (проект API-only; открывать по желанию)"
 }
 
 cmd_doctor() {
   load_profile "$(_active_profile)"
   local port ok="OK" warn="WARN" fail="FAIL" s
-  port=$(canon_get GENCTL_PORT); [ -n "$port" ] || port="$GENCTL_PORT_DEFAULT"
-  echo "genctl doctor — среда стэка $GENCTL_PROFILE_ID"
+  port=$(canon_get ARC_PORT); [ -n "$port" ] || port="$ARC_PORT_DEFAULT"
+  echo "arcgenctl doctor — среда стэка $ARC_PROFILE_ID"
   echo
   if "$PODMAN" info >/dev/null 2>&1; then
     echo "[$ok] podman (CONTAINER_HOST=${CONTAINER_HOST:-<default>})"
   else
-    echo "[$fail] podman недоступен — genctl работать не может"
+    echo "[$fail] podman недоступен — arcgenctl работать не может"
     return 1
   fi
   alpine_ensure
-  if "$PODMAN" image exists "$GENCTL_IMAGE" 2>/dev/null; then
-    echo "[$ok] image: $GENCTL_IMAGE"
+  if "$PODMAN" image exists "$ARC_IMAGE" 2>/dev/null; then
+    echo "[$ok] image: $ARC_IMAGE"
   else
-    echo "[$warn] image нет локально — start сделает pull ($GENCTL_IMAGE)"
+    echo "[$warn] image нет локально — start сделает pull ($ARC_IMAGE)"
   fi
   if probe_ensure; then
-    echo "[$ok] probe: $GENCTL_PROBE (alpine+curl, host net)"
+    echo "[$ok] probe: $ARC_PROBE (alpine+curl, host net)"
   else
     echo "[$fail] probe не поднимается"
   fi
@@ -378,29 +378,29 @@ cmd_doctor() {
   else
     echo "[$fail] GPU: /dev/dri недоступна"
   fi
-  if weights_list_ok "$GENCTL_WEIGHTS"; then
-    echo "[$ok] weights: 3 файла на $GENCTL_MODELS_HOST"
+  if weights_list_ok "$ARC_WEIGHTS"; then
+    echo "[$ok] weights: 3 файла на $ARC_MODELS_HOST"
   else
-    echo "[$fail] weights: не хватает файлов — genctl pull $GENCTL_PROFILE_ID"
+    echo "[$fail] weights: не хватает файлов — arcgenctl pull $ARC_PROFILE_ID"
   fi
   s=$(container_state)
-  echo "[$ok] container: $s ($GENCTL_CONTAINER)"
+  echo "[$ok] container: $s ($ARC_CONTAINER)"
   if api_alive "$port"; then
     echo "[$ok] api: http://127.0.0.1:$port отвечает"
   else
     echo "[$warn] api: не отвечает (норма, если стек остановлен)"
   fi
-  if [ -n "$(canon_get GENCTL_PROFILE)" ]; then
-    echo "[$ok] canon: .env — profile=$(canon_get GENCTL_PROFILE) port=$port"
+  if [ -n "$(canon_get ARC_PROFILE)" ]; then
+    echo "[$ok] canon: .env — profile=$(canon_get ARC_PROFILE) port=$port"
   else
-    echo "[$warn] canon: .env пуст — genctl start <profile> запишет"
+    echo "[$warn] canon: .env пуст — arcgenctl start <profile> запишет"
   fi
   echo
   echo "VRAM-gate: веса 16.1 GiB resident на 23.3 GiB usable (B60) — помещаются всегда, гейт не блокирует."
 }
 
 cmd_uninstall() {
-  local usage='usage: genctl uninstall [--purge-models] [--purge-image] [--yes]'
+  local usage='usage: arcgenctl uninstall [--purge-models] [--purge-image] [--yes]'
   local purge_models="" purge_image="" yes=""
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -413,21 +413,21 @@ cmd_uninstall() {
   done
   load_profile qwen21-int8
   container_down
-  echo "removed: container $GENCTL_CONTAINER, canon .env (clone, .data/output и bench/ остаются)"
-  canon_del GENCTL_PROFILE
-  canon_del GENCTL_PORT
-  canon_del GENCTL_BIND
+  echo "removed: container $ARC_CONTAINER, canon .env (clone, .data/output и bench/ остаются)"
+  canon_del ARC_PROFILE
+  canon_del ARC_PORT
+  canon_del ARC_BIND
   rm -f "$DATA_DIR/.last_image" "$DATA_DIR/.gen.json" "$DATA_DIR/.edit.json" "$DATA_DIR/.smoke.json"
   if [ -n "$purge_image" ]; then
-    "$PODMAN" rmi "$GENCTL_IMAGE" >/dev/null 2>&1 && echo "removed: image $GENCTL_IMAGE" ||
+    "$PODMAN" rmi "$ARC_IMAGE" >/dev/null 2>&1 && echo "removed: image $ARC_IMAGE" ||
       echo "image: не удалён (нет локально?)"
   fi
   if [ -n "$purge_models" ]; then
     [ -n "$yes" ] || die "uninstall: --purge-models удаляет ВЕСА (~16 GB) с хоста — подтверди флагом --yes"
-    "$PODMAN" run --rm -v "$GENCTL_MODELS_HOST:/m" alpine:3 sh -c '
+    "$PODMAN" run --rm -v "$ARC_MODELS_HOST:/m" alpine:3 sh -c '
       rm -rf /m/diffusion_models /m/text_encoders /m/vae' >/dev/null 2>&1 &&
-      echo "removed: weights ($GENCTL_MODELS_HOST/{diffusion_models,text_encoders,vae})" ||
+      echo "removed: weights ($ARC_MODELS_HOST/{diffusion_models,text_encoders,vae})" ||
       echo "weights: не удалены (ошибка)"
   fi
-  echo "остались в клоне: genctl, core/, profiles/, .data/output (результаты), bench/, bench.md, notes.md"
+  echo "остались в клоне: arcgenctl, core/, profiles/, .data/output (результаты), bench/, bench.md, notes.md"
 }

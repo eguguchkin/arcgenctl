@@ -5,34 +5,34 @@
 alpine_ensure() { alpine_present=1; "$PODMAN" image exists alpine:3 2>/dev/null || "$PODMAN" pull -q alpine:3 >/dev/null 2>&1 || die "podman pull alpine:3 failed"; }
 
 probe_ensure() { # probe-контейнер с curl; создаётся идемпотентно
-  if "$PODMAN" exec "$GENCTL_PROBE" curl --version >/dev/null 2>&1; then return 0; fi
-  "$PODMAN" rm -f "$GENCTL_PROBE" >/dev/null 2>&1 || true
+  if "$PODMAN" exec "$ARC_PROBE" curl --version >/dev/null 2>&1; then return 0; fi
+  "$PODMAN" rm -f "$ARC_PROBE" >/dev/null 2>&1 || true
   alpine_ensure
-  "$PODMAN" run -d --name "$GENCTL_PROBE" --network host alpine:3 sh -c 'apk add -q curl && sleep infinity' >/dev/null 2>&1 || die "probe container failed to start"
+  "$PODMAN" run -d --name "$ARC_PROBE" --network host alpine:3 sh -c 'apk add -q curl && sleep infinity' >/dev/null 2>&1 || die "probe container failed to start"
   local i
   for i in $(seq 1 30); do
-    "$PODMAN" exec "$GENCTL_PROBE" curl --version >/dev/null 2>&1 && return 0
+    "$PODMAN" exec "$ARC_PROBE" curl --version >/dev/null 2>&1 && return 0
     sleep 1
   done
   die "probe container has no curl (apk add failed)"
 }
 
 image_ensure() { # pinned образ: локально есть — ок, нет — pull (явная фиксация версии)
-  if "$PODMAN" image exists "$GENCTL_IMAGE" 2>/dev/null; then return 0; fi
-  echo "pulling image $GENCTL_IMAGE (once)..."
-  "$PODMAN" pull "$GENCTL_IMAGE" >/dev/null 2>&1 || die "podman pull $GENCTL_IMAGE failed"
+  if "$PODMAN" image exists "$ARC_IMAGE" 2>/dev/null; then return 0; fi
+  echo "pulling image $ARC_IMAGE (once)..."
+  "$PODMAN" pull "$ARC_IMAGE" >/dev/null 2>&1 || die "podman pull $ARC_IMAGE failed"
 }
 
 weights_list_ok() { # rc 0 — все файлы весов на месте (через ro-маунт)
   local files="$1"
-  "$PODMAN" run --rm -v "$GENCTL_MODELS_HOST:/m:ro" alpine:3 sh -c "
+  "$PODMAN" run --rm -v "$ARC_MODELS_HOST:/m:ro" alpine:3 sh -c "
     for f in $files; do [ -s \"/m/\$f\" ] || exit 1; done" >/dev/null 2>&1
 }
 
 weights_fetch() { # докачать отсутствующие веса с HF (идемпотентно, -C -)
   local files="$1" base="$2" rc=0
-  echo "fetching missing weights into $GENCTL_MODELS_HOST (крупные файлы, ~16 GB суммарно)..."
-  "$PODMAN" run --rm -v "$GENCTL_MODELS_HOST:/m" alpine:3 sh -c "
+  echo "fetching missing weights into $ARC_MODELS_HOST (крупные файлы, ~16 GB суммарно)..."
+  "$PODMAN" run --rm -v "$ARC_MODELS_HOST:/m" alpine:3 sh -c "
     apk add -q curl
     for f in $files; do
       if [ ! -s \"/m/\$f\" ]; then
@@ -47,7 +47,7 @@ weights_fetch() { # докачать отсутствующие веса с HF (
 
 container_state() { # running|exited|missing
   local s
-  s=$("$PODMAN" ps -a --filter "name=^$GENCTL_CONTAINER$" --format '{{.State}}' 2>/dev/null | head -1)
+  s=$("$PODMAN" ps -a --filter "name=^$ARC_CONTAINER$" --format '{{.State}}' 2>/dev/null | head -1)
   [ -n "$s" ] || s=missing
   echo "$s"
 }
@@ -56,7 +56,7 @@ container_running() { [ "$(container_state)" = "running" ]; }
 
 api_call() { # api_call <port> <full-url> [curl args...] — caller передаёт ПОЛНЫЙ URL
   local port="$1"; shift
-  "$PODMAN" exec "$GENCTL_PROBE" curl -s --max-time "${GENCTL_API_TIMEOUT:-15}" "$@" 2>/dev/null
+  "$PODMAN" exec "$ARC_PROBE" curl -s --max-time "${ARC_API_TIMEOUT:-15}" "$@" 2>/dev/null
 }
 
 api_alive() { # rc 0 — движок отвечает
@@ -65,14 +65,14 @@ api_alive() { # rc 0 — движок отвечает
 
 api_upload() { # api_upload <port> <local-file> <name> <mime> — multipart из stdin
   local port="$1" file="$2" name="$3" mime="$4"
-  "$PODMAN" exec -i "$GENCTL_PROBE" curl -s --max-time 60 -X POST \
+  "$PODMAN" exec -i "$ARC_PROBE" curl -s --max-time 60 -X POST \
     -F "image=@-;filename=$name;type=$mime" \
     "http://127.0.0.1:$port/upload/image" < "$file" 2>/dev/null
 }
 
 api_post_file() { # api_post_file <port> <local-json-file> <path> — тело POST из stdin
   local port="$1" file="$2" path="$3"
-  "$PODMAN" exec -i "$GENCTL_PROBE" curl -s --max-time 60 -X POST \
+  "$PODMAN" exec -i "$ARC_PROBE" curl -s --max-time 60 -X POST \
     -H 'Content-Type: application/json' --data-binary @- \
     "http://127.0.0.1:$port$path" < "$file" 2>/dev/null
 }
@@ -82,20 +82,20 @@ container_up() { # контейнер с pinned образом; порты/ма�
   [ "$port" != "8188" ] && portarg="--port $port"
   [ "$bind" != "127.0.0.1" ] && listen="--listen $bind"
   # shellcheck disable=SC2086
-  "$PODMAN" run -d --name "$GENCTL_CONTAINER" \
+  "$PODMAN" run -d --name "$ARC_CONTAINER" \
     --device /dev/dri --network host --shm-size 16g \
-    -v "$GENCTL_MODELS_HOST:/models/host:ro" \
-    -v "$GENCTL_HOST_DIR/input:/data/input" \
-    -v "$GENCTL_HOST_DIR/output:/data/output" \
-    -v "$GENCTL_HOST_DIR/user:/data/user" \
-    --workdir /llm/ComfyUI "$GENCTL_IMAGE" \
+    -v "$ARC_MODELS_HOST:/models/host:ro" \
+    -v "$ARC_HOST_DIR/input:/data/input" \
+    -v "$ARC_HOST_DIR/output:/data/output" \
+    -v "$ARC_HOST_DIR/user:/data/user" \
+    --workdir /llm/ComfyUI "$ARC_IMAGE" \
     python main.py --extra-model-paths-config /llm/configs/comfyui_host_models.yaml \
       --input-directory /data/input --output-directory /data/output \
-      --user-directory /data/user $portarg $listen >/dev/null 2>&1 || die "container failed to start — подробности: genctl logs"
+      --user-directory /data/user $portarg $listen >/dev/null 2>&1 || die "container failed to start — подробности: arcgenctl logs"
 }
 
 container_down() {
-  "$PODMAN" rm -f "$GENCTL_CONTAINER" >/dev/null 2>&1 || true
+  "$PODMAN" rm -f "$ARC_CONTAINER" >/dev/null 2>&1 || true
 }
 
 # Purpose: сабмит workflow → поллинг history → выкачивание PNG. Не pure.
@@ -105,7 +105,7 @@ submit_fetch() {
   local port="$1" body="$2" out="$3" timeout="${4:-600}"
   local resp pid st="" h fname sub deadline
   resp=$(api_post_file "$port" "$body" "/prompt")
-  [ -n "$resp" ] || die "submit failed: пустой ответ — сервер жив? (genctl status)"
+  [ -n "$resp" ] || die "submit failed: пустой ответ — сервер жив? (arcgenctl status)"
   pid=$(printf '%s' "$resp" | python3 -c '
 import json, sys
 d = json.load(sys.stdin)
