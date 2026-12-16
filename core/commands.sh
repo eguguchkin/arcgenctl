@@ -24,29 +24,62 @@ _gw_post_json() { # _gw_post_json <path> <json-body> — POST в шлюз чер
     "http://127.0.0.1:$(gw_port)$1" -H 'Content-Type: application/json' --data-binary @- 2>/dev/null
 }
 
+AUTOSTART_UNIT="arcgenctl-stack.service"
+
+_autostart_install() { # boot-юнит: движок + шлюз (start-else-create); enable симлинком; linger best-effort
+  local udir="$HOME/.config/systemd/user"
+  mkdir -p "$udir/default.target.wants"
+  rm -f "$udir/arcgenctl-comfyui-boot.service" "$udir/default.target.wants/arcgenctl-comfyui-boot.service" # legacy
+  cat > "$udir/$AUTOSTART_UNIT" <<UNIT
+[Unit]
+Description=arcgenctl: Qwen-Image stack on boot (engine :$port + OpenAI gateway :8189)
+After=network.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# no Restart: arcctl stop keeps the stack down AND removes this unit (start re-installs it)
+ExecStart=/bin/sh -c "podman start $ARC_CONTAINER 2>/dev/null || { podman rm -f $ARC_CONTAINER $ARC_CONTAINER_LEGACY 2>/dev/null; podman run -d --name $ARC_CONTAINER --label arcgenctl.profile=$ARC_PROFILE_ID --device /dev/dri --network host --shm-size 16g -v $ARC_MODELS_HOST:/models/host:ro -v $DATA_DIR/input:/data/input -v $DATA_DIR/output:/data/output -v $DATA_DIR/user:/data/user --workdir /llm/ComfyUI $ARC_IMAGE python main.py --extra-model-paths-config /llm/configs/comfyui_host_models.yaml --input-directory /data/input --output-directory /data/output --user-directory /data/user --listen $bind; }"
+ExecStart=/bin/sh -c "podman start $ARC_PROBE 2>/dev/null || { podman rm -f $ARC_PROBE 2>/dev/null; podman run -d --name $ARC_PROBE --network host -e ARC_ENGINE_URL=http://127.0.0.1:$port -e ARC_FILES_DIR=/data/output/api -v $STACK_DIR:/app:ro -v $OUTPUT_DIR:/data/output alpine:3 sh -c 'apk add -q curl python3 && exec python3 /app/core/py/gateway.py'; }"
+
+[Install]
+WantedBy=default.target
+UNIT
+  ln -sf "../$AUTOSTART_UNIT" "$udir/default.target.wants/$AUTOSTART_UNIT"
+  if loginctl enable-linger "${USER:-$(id -un)}" >/dev/null 2>&1; then
+    echo "  autostart: юнит установлен+enabled, linger включён — стек поднимется при ребуте"
+  else
+    echo "  autostart: юнит установлен+enabled; для подъёма при ребуте без логина: sudo loginctl enable-linger $(id -un)"
+  fi
+}
+
+_autostart_remove() { # снять boot-юнит + симлинк (+ legacy имя из ранних версий)
+  local udir="$HOME/.config/systemd/user"
+  rm -f "$udir/$AUTOSTART_UNIT" "$udir/default.target.wants/$AUTOSTART_UNIT" \
+    "$udir/arcgenctl-comfyui-boot.service" "$udir/default.target.wants/arcgenctl-comfyui-boot.service"
+}
+
 cmd_start() {
-  local usage='usage: arcctl start [profile] [--port N] [--bind A] [--no-autostart] [--yes] [--hf-token T]'
-  local pid="" port="" bind="" hf_token=""
+  local usage='usage: arcctl start [profile] [--port N] [--bind A] [--no-autostart]'
+  local pid="" port="" bind="" no_autostart=""
   while [ $# -gt 0 ]; do
     case "$1" in
     --port) [ $# -ge 2 ] || die "$usage"; port="$2"; shift 2 ;;
     --bind) [ $# -ge 2 ] || die "$usage"; bind="$2"; shift 2 ;;
-    --no-autostart) shift ;;
-    --yes) shift ;;
-    --hf-token) [ $# -ge 2 ] || die "$usage"; hf_token="$2"; shift 2 ;;
+    --no-autostart) no_autostart=1; shift ;;
     -*) die "$usage" ;;
     *) [ -z "$pid" ] || die "$usage"; pid="$1"; shift ;;
     esac
   done
   [ -n "$pid" ] || pid=$(_active_profile) # без профиля — активный (или дефолтный qwen21-int8)
   load_profile "$pid"
-  [ -z "$hf_token" ] || echo "note: HF-токен профилю не нужен (веса — публичные или уже на хосте)"
   port="${port:-$ARC_PORT_DEFAULT}"
   bind="${bind:-$ARC_BIND_DEFAULT}"
   isint "$port" || die "start: --port is not a number"
 
   echo "[1/6] preflight..."
   "$PODMAN" info >/dev/null 2>&1 || die "podman недоступен (CONTAINER_HOST?) — проверь: podman ps"
+  mkdir -p "$DATA_DIR/input" "$DATA_DIR/output" "$DATA_DIR/user" "$ARC_MODELS_HOST" # первый запуск
   alpine_ensure
   probe_ensure
   "$PODMAN" run --rm --device /dev/dri alpine:3 ls /dev/dri >/dev/null 2>&1 ||
@@ -55,7 +88,7 @@ cmd_start() {
   if weights_list_ok "$ARC_WEIGHTS"; then
     echo "  weights ok: $ARC_MODELS_HOST (.data клона — всё скачанное/созданное живёт здесь)"
   else
-    weights_fetch "$ARC_WEIGHTS" "$ARC_WEIGHTS_HF" || die "загрузка весов не удалась — повтори: arcctl pull $pid"
+    weights_fetch "$ARC_WEIGHTS" "$ARC_WEIGHTS_HF" || die "загрузка весов не удалась — повтори: arcctl start $pid (докачает недостающее)"
   fi
   image_ensure
   echo "[3/6] container..."
@@ -92,28 +125,31 @@ cmd_start() {
   seed_steps=$(printf '%s' "$resp" | _gw_decode "$out") || die "smoke failed — ошибка выше"
   dt=$(( $(date +%s) - t0 ))
   echo "  smoke ok: $out (${dt}s)"
-  echo "[6/6] canon..."
+  echo "[6/6] canon + autostart..."
   canon_set ARC_PROFILE "$ARC_PROFILE_ID"
   canon_set ARC_PORT "$port"
   canon_set ARC_BIND "$bind"
   log_line "start profile=$ARC_PROFILE_ID port=$port bind=$bind"
+  if [ -n "$no_autostart" ]; then
+    _autostart_remove
+    echo "  автостарт снят (--no-autostart)"
+  else
+    _autostart_install
+  fi
   echo
   echo "Ready: API http://127.0.0.1:$port (bind $bind)"
   [ "$bind" = "0.0.0.0" ] && echo "  note: API слушает 0.0.0.0 — доступен из LAN без auth; закрыть: ./arcctl start --bind 127.0.0.1"
+  echo "  OpenAI-клиенты: base_url=http://<host-ip>:8189/v1 (локально: http://127.0.0.1:8189/v1)"
   echo "  gen:  ./arcctl gen \"промпт\" [--out F] [--steps N] [--seed N] [--size WxH]"
   echo "  edit: ./arcctl edit img.png \"инструкция\" [--out F] [--steps N] [--seed N]"
-  echo "note: автостарт после reboot — boot-юнит на хосте (состояние: arcctl doctor); arcctl stop оставляет стек вниз"
 }
 
 cmd_stop() {
   load_profile "$(_active_profile)"
-  if container_running; then
-    container_down
-    echo "stopped ($ARC_CONTAINER)"
-  else
-    container_down
-    echo "already down"
-  fi
+  container_down
+  "$PODMAN" rm -f "$ARC_PROBE" >/dev/null 2>&1 || true # шлюз — тоже контейнер стека
+  _autostart_remove
+  echo "stopped: $ARC_CONTAINER + шлюз ($ARC_PROBE); автостарт снят"
   log_line "stop"
 }
 
@@ -174,28 +210,6 @@ except Exception: print(0)')"
   fi
 }
 
-cmd_pull() {
-  local usage='usage: arcctl pull <profile> [--hf-token T]'
-  local pid="" hf_token=""
-  while [ $# -gt 0 ]; do
-    case "$1" in
-    --hf-token) [ $# -ge 2 ] || die "$usage"; hf_token="$2"; shift 2 ;;
-    -*) die "$usage" ;;
-    *) [ -z "$pid" ] || die "$usage"; pid="$1"; shift ;;
-    esac
-  done
-  [ -n "$pid" ] || { pid=$(actual_profile); }
-  [ -z "$hf_token" ] || echo "note: HF-токен профилю не нужен"
-  load_profile "$pid"
-  alpine_ensure
-  if weights_list_ok "$ARC_WEIGHTS"; then
-    echo "weights ok (host: $ARC_MODELS_HOST)"
-  else
-    weights_fetch "$ARC_WEIGHTS" "$ARC_WEIGHTS_HF" || die "загрузка весов не удалась"
-  fi
-  image_ensure
-  echo "image ok: $ARC_IMAGE"
-}
 
 cmd_logs() {
   local follow="" n=""
@@ -218,44 +232,6 @@ cmd_logs() {
   fi
 }
 
-cmd_watch() {
-  local usage='usage: arcctl watch [--interval N]'
-  local interval=2
-  while [ $# -gt 0 ]; do
-    case "$1" in
-    --interval) [ $# -ge 2 ] || die "$usage"; interval="$2"; isint "$interval" || die "watch: --interval is not a number"; shift 2 ;;
-    *) die "$usage" ;;
-    esac
-  done
-  load_profile "$(_active_profile)"
-  local port
-  port=$(canon_get ARC_PORT); [ -n "$port" ] || port="$ARC_PORT_DEFAULT"
-  echo "watch (Ctrl-C — выход; упрощённый поток-режим вместо TUI genctl):"
-  trap 'exit 0' INT
-  local st api run pend last
-  while :; do
-    st=$(container_state)
-    api=down
-    [ "$st" = "running" ] && api_alive "$port" && api=up
-    run=0; pend=0
-    if [ "$api" = "up" ]; then
-      q=$(engine_health "$port" | python3 -c '
-import json, sys
-try: print(json.dumps(json.load(sys.stdin).get("queue") or {}))
-except Exception: print("{}")' 2>/dev/null)
-      run=$(printf '%s' "$q" | python3 -c 'import json,sys
-try: print(len(json.load(sys.stdin).get("queue_running") or []))
-except Exception: print("?")' 2>/dev/null)
-      pend=$(printf '%s' "$q" | python3 -c 'import json,sys
-try: print(len(json.load(sys.stdin).get("queue_pending") or []))
-except Exception: print("?")' 2>/dev/null)
-    fi
-    last=$("$PODMAN" logs --tail 60 "$ARC_CONTAINER" 2>/dev/null | grep -o 'Prompt executed in [0-9.]* seconds' | tail -1)
-    printf '%s  container=%-8s api=%-4s queue(run=%s pend=%s)  %s\n' \
-      "$(date +%T)" "$st" "$api" "$run" "$pend" "$last"
-    sleep "$interval"
-  done
-}
 
 cmd_gen() {
   local usage='usage: arcctl gen "prompt" [--profile P] [--out F] [--steps N] [--seed N] [--size WxH]'
@@ -342,31 +318,8 @@ cmd_edit() {
   log_line "edit seed=${seed_steps%% *} steps=${seed_steps##* } dt=${dt}s src=$image out=$out model=$model"
 }
 
-cmd_mesh() {
-  load_profile "$(_active_profile)"
-  die "profile '$ARC_PROFILE_ID' — image-only (gen+edit); mesh нужен hunyuan3d-профиль, которого в этом стеке нет"
-}
 
-cmd_video() {
-  load_profile "$(_active_profile)"
-  die "profile '$ARC_PROFILE_ID' — image-only (gen+edit); video нужен wan/ltx-профиль, которого в этом стеке нет"
-}
 
-cmd_api() {
-  local usage='usage: arcctl api [--port N]'
-  local port=""
-  while [ $# -gt 0 ]; do
-    case "$1" in
-    --port) [ $# -ge 2 ] || die "$usage"; port="$2"; isint "$port" || die "api: --port is not a number"; shift 2 ;;
-    -*) die "$usage" ;;
-    *) die "$usage" ;;
-    esac
-  done
-  ARC_API_PORT="$port" probe_upgrade
-  local aport; aport=$("$PODMAN" exec "$ARC_PROBE" printenv ARC_API_PORT 2>/dev/null); aport=${aport:-8189}
-  echo "gateway: http://127.0.0.1:$aport/v1 — OpenAI-совместимый (из LAN: http://<host-ip>:$aport/v1)"
-  echo "  логи: podman logs $ARC_PROBE; другой порт: podman rm -f $ARC_PROBE && arcctl api --port N"
-}
 
 cmd_ui() {
   load_profile "$(_active_profile)"
@@ -406,7 +359,7 @@ cmd_doctor() {
   if weights_list_ok "$ARC_WEIGHTS"; then
     echo "[$ok] weights: 3 файла на $ARC_MODELS_HOST"
   else
-    echo "[$fail] weights: не хватает файлов — arcctl pull $ARC_PROFILE_ID"
+    echo "[$warn] weights: не хватает файлов — arcctl start скачает недостающее"
   fi
   s=$(container_state)
   echo "[$ok] container: $s ($ARC_CONTAINER, профиль $(actual_profile))"
@@ -427,16 +380,22 @@ cmd_doctor() {
   fi
   # автостарт: юнит и enable-ссылка проверяются чтением хост-фс (доступа к
   # host systemd из этой среды нет — файлы говорят правду)
-  if "$PODMAN" run --rm -v /home/che:/home:ro alpine:3 sh -c '
-      [ -f /home/.config/systemd/user/arcgenctl-comfyui-boot.service ] || exit 1' >/dev/null 2>&1; then
-    if "$PODMAN" run --rm -v /home/che:/home:ro alpine:3 sh -c '
-        [ -e /home/.config/systemd/user/default.target.wants/arcgenctl-comfyui-boot.service ] || exit 1' >/dev/null 2>&1; then
-      echo "[$ok] autostart: unit установлен и enabled (вступит в силу при следующем reboot)"
+  if "$PODMAN" run --rm -v "$HOME:/home:ro" alpine:3 sh -c '
+      [ -f /home/.config/systemd/user/arcgenctl-stack.service ] || exit 1' >/dev/null 2>&1; then
+    if "$PODMAN" run --rm -v "$HOME:/home:ro" alpine:3 sh -c '
+        [ -e /home/.config/systemd/user/default.target.wants/arcgenctl-stack.service ] || exit 1' >/dev/null 2>&1; then
+      echo "[$ok] autostart: юнит установлен и enabled"
     else
-      echo "[$warn] autostart: юнит лежит, но не enabled — systemctl --user daemon-reload && systemctl --user enable --now arcgenctl-comfyui-boot.service"
+      echo "[$warn] autostart: юнит лежит, но не enabled — arcctl start перепишет"
     fi
   else
-    echo "[$warn] autostart: юнита нет на хосте — файл в notes.md (Знания: Автостарт)"
+    echo "[$warn] autostart: юнита нет — arcctl start установит"
+  fi
+  if "$PODMAN" run --rm -v /var/lib/systemd/linger:/l:ro alpine:3 sh -c '
+      ls /l/ 2>/dev/null | grep -q "$(id -un)"' >/dev/null 2>&1; then
+    echo "[$ok] linger: включён — user-юниты стартуют при ребуте без логина"
+  else
+    echo "[$warn] linger: выключен — до ребута без логина юниты не стартуют: sudo loginctl enable-linger $(id -un)"
   fi
   echo
   echo "VRAM-gate: веса 16.1 GiB resident на 23.3 GiB usable (B60) — помещаются всегда, гейт не блокирует."
@@ -456,7 +415,9 @@ cmd_uninstall() {
   done
   load_profile qwen21-int8
   container_down
-  echo "removed: container $ARC_CONTAINER, canon .env (clone, .data/output и bench/ остаются)"
+  "$PODMAN" rm -f "$ARC_PROBE" >/dev/null 2>&1 || true
+  _autostart_remove
+  echo "removed: containers $ARC_CONTAINER + $ARC_PROBE, автостарт, canon .env (clone, .data/output и bench/ остаются)"
   canon_del ARC_PROFILE
   canon_del ARC_PORT
   canon_del ARC_BIND

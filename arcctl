@@ -3,52 +3,35 @@
 # SC2034 — globals consumed by sourced modules (dynamic scoping);
 # SC1091 — sources with a variable CORE_DIR path.
 # === USAGE-BEGIN ===
-# arcctl — управление стеком генерации Qwen-Image-2.1 Turbo INT8 на Intel Arc B60.
-# Тот же набор команд, что у arcctl (TheNoise/Strix Halo), но движок — prebuilt
-# образ intel/llm-scaler-omni (ComfyUI-XPU, API-only) через podman.
+# arcctl — управление стеком генерации Qwen-Image-2.1 (Turbo/Base INT8) на Intel Arc B60.
+# Движок — prebuilt образ intel/llm-scaler-omni (ComfyUI-XPU, API-only) через podman.
 # Клон = стек: arcctl + core/ + profiles/ — код; .env — канон активного профиля;
-# .data/ — machine state: output/ (результаты gen/edit/smoke), logs/ (журнал обвязки).
-# out/ проекта — артефакты экспериментов агента, к arcctl отношения не имеет.
+# .data/ — machine state: models/ (веса), output/ (результаты, incl. api/), logs/.
 #
-# Профили: qwen21-int8 (Turbo, 8 шагов — дефолт) и qwen21-base-int8 (Base, 25
-# шагов, quality). Переключение = явный stop + start <profile>; mesh/video — отказ.
+# Два контейнера: движок (диспетчер-$ARC_CONTAINER, :8188) и шлюз ($ARC_PROBE, :8189).
+# API: http://127.0.0.1:8189/v1 локально; http://<host-ip>:8189/v1 из LAN (0.0.0.0, без auth).
 #
 # Commands:
-#   start [profile] [--port N] [--bind A] [--no-autostart] [--yes] [--hf-token T]
-#                    — preflight → веса → pinned-образ → контейнер → health →
-#                      smoke → канон в .env (автостарт — boot-юнит хоста,
-#                      проверка doctor; --no-autostart/--yes приняты для совместимости CLI).
-#                      Если стек жив с ДРУГИМ профилем — авто-переключение
-#                      (stop + start); перезапуск того же профиля — явный stop+start
-#   stop             — чистый останов контейнера
+#   start [profile] [--port N] [--bind A] [--no-autostart]
+#                    — поднимает весь стек: директории .data → недостающие веса (HF) →
+#                      контейнер движка + шлюз OpenAI → health → smoke; ставит автостарт
+#                      (boot-юнит + linger — рестарт по ребуту; --no-autostart отменяет).
+#                      Жив стек с другим профилем? авто-переключение (stop + start).
+#                      Первый запуск скачивает всё сам (pull не нужен).
+#   stop             — останавливает ОБА контейнера и снимает автостарт
 #   status [--json]  — жив? профиль? очередь; --json — одна JSON-строка
 #   profiles         — таблица профилей: id, вес, VRAM-gate, описание
-#   pull <profile> [--hf-token T]
-#                    — добор отсутствующих весов (HF, идемпотентно, -C -)
-#                      + проверка pinned-образа
 #   logs [-f] [-n N] — логи контейнера движка
-#   watch [--interval N]
-#                    — поток-дашборд: container/api/queue/последние тайминги
-#                      (упрощён против TUI genctl — у движка нет /jobs)
-#   api [--port N]
-#                    — шлюз OpenAI как контейнер $ARC_PROBE (host net, :8189):
-#                      POST /v1/images/generations и /v1/images/edits|variations,
-#                      GET /v1/models, /v1/files; создаётся вместе с probe-путём
-#                      (любая команда arcctl его гарантирует); логи: podman logs $ARC_PROBE
 #   gen "prompt" [--profile P] [--out F] [--steps N] [--seed N] [--size WxH]
-#                    — одна картинка через шлюз OpenAI (контейнер $ARC_PROBE, сам не
-#                      стартует движок; --profile = модель запроса, дефолт — активный)
+#                    — одна картинка через шлюз OpenAI; --profile = модель запроса
+#                      (turbo — 8 шагов, base — 25; дефолт — активный профиль)
 #   edit <image> "instruction" [--profile P] [--out F] [--steps N] [--seed N]
 #                    — правка по референсу (png/jpg/webp); размер вывода = размер
 #                      референса; edit-механика Qwen-2.1 (VL-токены + ref-latent)
-#   mesh <image>     — отказ: профиль image-only (gen+edit)
-#   video "prompt"   — отказ: профиль image-only (gen+edit)
-#   ui               — URL web-UI (UI встроен в движок; проект API-only)
-#   doctor           — среда: podman/образ/probe/GPU/веса/api/канон
+#   ui               — URL web-UI движка (UI встроен в движок; проект API-only)
+#   doctor           — среда: podman/GPU/веса/движок/шлюз/автостарт/канон
 #   uninstall [--purge-models] [--purge-image] [--yes]
-#                    — снять контейнер и канон; --purge-image удалит образ,
-#                      --purge-models удалит веса с хоста (нужен --yes);
-#                      clone, out/, bench/ остаются
+#                    — снять всё: контейнеры, автостарт, канон; веса/образ по флагам
 #
 # Память: строго один движок/контейнер — правило проекта (AGENTS.md).
 # === USAGE-END ===
@@ -81,9 +64,9 @@ if [ -z "$cmd" ]; then
 fi
 
 case "$cmd" in
-start | stop | status | profiles | pull | logs | watch | gen | edit | mesh | video | ui | api | doctor | uninstall) ;;
+start | stop | status | profiles | logs | gen | edit | ui | doctor | uninstall) ;;
 *)
-  echo "unknown command '$cmd'. Commands: start [profile] | stop | status [--json] | profiles | pull <profile> | logs | watch | gen \"prompt\" | edit <image> \"instruction\" | api [--port N] | mesh <image> | video \"prompt\" | ui | doctor | uninstall" >&2
+  echo "unknown command '$cmd'. Commands: start [profile] | stop | status [--json] | profiles | logs | gen \"prompt\" | edit <image> \"instruction\" | ui | doctor | uninstall" >&2
   exit 1
   ;;
 esac

@@ -13,7 +13,7 @@ bash -n arcctl core/*.sh && ok || bad
 
 step "usage prints command list"
 out=$(./arcctl 2>&1 || true)
-echo "$out" | grep -q "start <profile>" && echo "$out" | grep -q "uninstall" && ok || bad
+echo "$out" | grep -q "start \[profile\]" && echo "$out" | grep -q "uninstall" && ok || bad
 
 step "profiles table"
 ./arcctl profiles | grep -q "qwen21-int8" && ok || bad
