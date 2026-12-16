@@ -14,7 +14,7 @@
 # шагов, quality). Переключение = явный stop + start <profile>; mesh/video — отказ.
 #
 # Commands:
-#   start <profile> [--port N] [--bind A] [--no-autostart] [--yes] [--hf-token T]
+#   start [profile] [--port N] [--bind A] [--no-autostart] [--yes] [--hf-token T]
 #                    — preflight → веса → pinned-образ → контейнер → health →
 #                      smoke → канон в .env (автостарта нет — podman-remote;
 #                      --no-autostart/--yes приняты для совместимости CLI).

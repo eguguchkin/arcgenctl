@@ -16,7 +16,7 @@ _require_medium_image() { # mesh/video на image-профиле — честн�
 }
 
 cmd_start() {
-  local usage='usage: arcctl start <profile> [--port N] [--bind A] [--no-autostart] [--yes] [--hf-token T]'
+  local usage='usage: arcctl start [profile] [--port N] [--bind A] [--no-autostart] [--yes] [--hf-token T]'
   local pid="" port="" bind="" hf_token=""
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -29,7 +29,7 @@ cmd_start() {
     *) [ -z "$pid" ] || die "$usage"; pid="$1"; shift ;;
     esac
   done
-  [ -n "$pid" ] || die "$usage"
+  [ -n "$pid" ] || pid=$(_active_profile) # без профиля — активный (или дефолтный qwen21-int8)
   load_profile "$pid"
   [ -z "$hf_token" ] || echo "note: HF-токен профилю не нужен (веса — публичные или уже на хосте)"
   port="${port:-$ARC_PORT_DEFAULT}"
