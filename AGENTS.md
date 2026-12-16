@@ -26,7 +26,7 @@
   - `diffusion_models/qwen_image_2.1_turbo_int8_convrot.safetensors` (int8, ~6.8 ГБ)
   - `text_encoders/qwen3vl_8b_int8_convrot.safetensors` (8.7 ГБ, прямой encode без prompt-enhancement)
   - `vae/qwen_image_2.1_vae_bf16.safetensors` (0.68 ГБ, скопирован из ~/sd.cpp/models/vae)
-- GGUF-веса лежат в `~/sd.cpp/models/` (turbo Q6/Q4, TE Q8) — не удалять без спроса; пригодятся для ComfyUI-GGUF-XPU.
+- Архив `~/sd.cpp/` удалён пользователем 2026-12-16 (GGUF вместе с ним; для ComfyUI-GGUF-XPU перекачивается с HF по надобности).
 - Запуск ComfyUI (из доков Intel, порт 8188, headless API):
   `podman run -d --name ocbox-comfyui --device /dev/dri --network host -v /home/che/qwen-image/models:/models/host:ro -v /home/che/qwen-image/input:/data/input -v /home/che/qwen-image/output:/data/output -v /home/che/qwen-image/user:/data/user --workdir /llm/ComfyUI intel/llm-scaler-omni:0.2.0-b3 python main.py --extra-model-paths-config /llm/configs/comfyui_host_models.yaml --input-directory /data/input --output-directory /data/output --user-directory /data/user`
 - Результаты генерации складывать в `out/` проекта (PNG + имена с конфигом).
