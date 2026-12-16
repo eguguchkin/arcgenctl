@@ -142,7 +142,11 @@ container_up() { # контейнер с pinned образом; порты/ма�
       --user-directory /data/user $portarg $listen >/dev/null 2>&1 || die "container failed to start — подробности: arcctl logs"
 }
 
-container_down() {
-  "$PODMAN" rm -f "$ARC_CONTAINER" "$ARC_CONTAINER_LEGACY" >/dev/null 2>&1 || true
+container_down() { # останов+удаление движка; отсутствующий контейнер — не ошибка, реальный сбой — die
+  local out rc=0
+  out=$("$PODMAN" rm -f -t 1 "$ARC_CONTAINER" 2>&1) || rc=$?
+  [ $rc -eq 0 ] || printf '%s' "$out" | grep -qi "no such" ||
+    die "не смог остановить $ARC_CONTAINER: $(printf '%s' "$out" | head -c 200)"
+  "$PODMAN" rm -f -t 1 "$ARC_CONTAINER_LEGACY" >/dev/null 2>&1 || true
 }
 

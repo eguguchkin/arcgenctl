@@ -100,14 +100,15 @@ cmd_start() {
     fi
     echo "auto-switch: ${cur:-<?>} → $pid — останавливаю текущий стек (перезагрузка весов ~1.5 мин)..."
     container_down
-    sleep 2 # даём порту освободиться
   elif legacy_running; then
     echo "переход: контейнер старого имени ($ARC_CONTAINER_LEGACY) → $ARC_CONTAINER — перезапускаю стек (~1.5 мин)..."
     container_down_legacy
-    sleep 2
   fi
-  api_alive "$port" && die "порт $port занят другим сервисом (API отвечает, контейнера нет)"
-  container_down
+  container_down # идемпотентно: свежий старт — no-op; чужой сервис на порту отловится ниже
+  # teardown асинхронен: socket 8188 может висеть до ~10s после kill (ComfyUI не ловит TERM) — ждём
+  local i
+  for i in $(seq 1 15); do api_alive "$port" || break; sleep 1; done
+  api_alive "$port" && die "порт $port не освободился за 15s — кто держит: ss -ltnp | grep $port"
   container_up "$port" "$bind"
   echo "[4/6] waiting for API (first boot: init xpu + discovery)..."
   local i
@@ -347,7 +348,7 @@ cmd_doctor() {
     echo "[$warn] image нет локально — start сделает pull ($ARC_IMAGE)"
   fi
   if probe_ensure; then
-    echo "[$ok] probe: $ARC_PROBE (curl-транспорт CLI; шлюз OpenAI: arcctl api)"
+    echo "[$ok] probe: $ARC_PROBE (curl-транспорт CLI + шлюз OpenAI :8189)"
   else
     echo "[$fail] probe не поднимается"
   fi
