@@ -30,6 +30,8 @@ UX-паритет с соседним genctl (TheNoise/Strix Halo): тот же 
 
 ## Знания и выводы
 
+**Автостарт стека (2026-12-16).** Юнит `~/.config/systemd/user/arcgenctl-comfyui-boot.service` на хосте (oneshot+RemainAfterExit, без Restart — сохраняет семантику «arcctl stop = остаётся выключенным»): при загрузке делает `podman start ocbox-comfyui` или пересоздаёт контейнер. Разовый блок на хосте: `systemctl --user daemon-reload && systemctl --user enable --now arcgenctl-comfyui-boot.service && sudo loginctl enable-linger che` (linger нужен только для автозапуска БЕЗ логина; на десктопе с автологином — опционален). С linger поднимается и `podman.socket` — значит, podman-связь агента и мониторинг работают сразу после reboot. Проверка состояния без доступа к host systemd: `arcctl doctor` смотрит файл юнита и enable-ссылку на хост-фс. Пробел среды агента: нет выполнения host-команд (systemctl/loginctl); закрывается ssh-доступом (openssh-server + pubkey агента), тогда агент делает всё сам.
+
 **Почему ggml отстаёт (XMX).**
 - В upstream ggml-sycl XMX/DPAS есть только во flash-attention (`fattn-dpas.cpp`); основные matmul-ядра generic.
 - oneDNN (Intel-ядра с XMX-JIT) в сборке sd.cpp был активен — быстрее не стало.

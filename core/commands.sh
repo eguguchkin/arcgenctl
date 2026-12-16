@@ -395,6 +395,19 @@ cmd_doctor() {
   else
     echo "[$warn] canon: .env пуст — arcctl start <profile> запишет"
   fi
+  # автостарт: юнит и enable-ссылка проверяются чтением хост-фс (доступа к
+  # host systemd из этой среды нет — файлы говорят правду)
+  if "$PODMAN" run --rm -v /home/che:/home:ro alpine:3 sh -c '
+      [ -f /home/.config/systemd/user/arcgenctl-comfyui-boot.service ] || exit 1' >/dev/null 2>&1; then
+    if "$PODMAN" run --rm -v /home/che:/home:ro alpine:3 sh -c '
+        [ -e /home/.config/systemd/user/default.target.wants/arcgenctl-comfyui-boot.service ] || exit 1' >/dev/null 2>&1; then
+      echo "[$ok] autostart: unit установлен и enabled (вступит в силу при следующем reboot)"
+    else
+      echo "[$warn] autostart: юнит лежит, но не enabled — systemctl --user daemon-reload && systemctl --user enable --now arcgenctl-comfyui-boot.service"
+    fi
+  else
+    echo "[$warn] autostart: юнита нет на хосте — файл в notes.md (Знания: Автостарт)"
+  fi
   echo
   echo "VRAM-gate: веса 16.1 GiB resident на 23.3 GiB usable (B60) — помещаются всегда, гейт не блокирует."
 }
