@@ -18,6 +18,10 @@ echo "$out" | grep -q "start <profile>" && echo "$out" | grep -q "uninstall" && 
 step "profiles table"
 ./arcctl profiles | grep -q "qwen21-int8" && ok || bad
 
+step "gateway: compile + profile discovery"
+python3 -m py_compile core/py/gateway.py &&
+python3 -c "import sys; sys.path.insert(0,'core/py'); import gateway; ids=gateway.profiles(); assert len(ids)==2 and 'qwen21-int8' in ids and 'qwen21-base-int8' in ids, ids" && ok || bad
+
 step "unknown command refused"
 if ./arcctl frobnicate >/dev/null 2>&1; then bad; else ok; fi
 

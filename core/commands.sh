@@ -348,6 +348,22 @@ cmd_video() {
   die "profile '$ARC_PROFILE_ID' — image-only (gen+edit); video нужен wan/ltx-профиль, которого в этом стеке нет"
 }
 
+cmd_api() {
+  local usage='usage: arcctl api [--port N] [--bind A]'
+  local port="" bind="" args=()
+  while [ $# -gt 0 ]; do
+    case "$1" in
+    --port) [ $# -ge 2 ] || die "$usage"; port="$2"; isint "$port" || die "api: --port is not a number"; shift 2 ;;
+    --bind) [ $# -ge 2 ] || die "$usage"; bind="$2"; shift 2 ;;
+    -*) die "$usage" ;;
+    *) die "$usage" ;;
+    esac
+  done
+  [ -n "$port" ] && args+=(--port "$port")
+  [ -n "$bind" ] && args+=(--bind "$bind")
+  exec python3 "$STACK_DIR/core/py/gateway.py" "${args[@]+${args[@]}}"
+}
+
 cmd_ui() {
   load_profile "$(_active_profile)"
   local port
