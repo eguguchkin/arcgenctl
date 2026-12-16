@@ -5,11 +5,18 @@ profiles_dir() { echo "$STACK_DIR/profiles"; }
 
 profile_exists() { [ -f "$(profiles_dir)/$1.sh" ]; }
 
-_active_profile() { # активный профиль из канона; дефолт — единственный профиль
+_active_profile() { # профиль из канона; дефолт — turbo. Правда о живом стеке — running_profile()
   local a
   a=$(canon_get ARC_PROFILE)
   [ -n "$a" ] || a=qwen21-int8
   echo "$a"
+}
+
+actual_profile() { # активный профиль: label живого контейнера > канон > дефолт
+  local l
+  l=$(running_profile 2>/dev/null)
+  [ -n "$l" ] || l=$(_active_profile)
+  echo "$l"
 }
 
 load_profile() { # load_profile <id> — source + validate the contract vars

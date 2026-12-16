@@ -54,6 +54,10 @@ container_state() { # running|exited|missing
 
 container_running() { [ "$(container_state)" = "running" ]; }
 
+running_profile() { # профиль работающего контейнера из label; пусто — контейнер без label
+  "$PODMAN" inspect --format '{{index .Labels "arcgenctl.profile"}}' "$ARC_CONTAINER" 2>/dev/null | head -1
+}
+
 api_call() { # api_call <port> <full-url> [curl args...] — caller передаёт ПОЛНЫЙ URL
   local port="$1"; shift
   "$PODMAN" exec "$ARC_PROBE" curl -s --max-time "${ARC_API_TIMEOUT:-15}" "$@" 2>/dev/null
@@ -83,6 +87,7 @@ container_up() { # контейнер с pinned образом; порты/ма�
   [ "$bind" != "127.0.0.1" ] && listen="--listen $bind"
   # shellcheck disable=SC2086
   "$PODMAN" run -d --name "$ARC_CONTAINER" \
+    --label "arcgenctl.profile=$ARC_PROFILE_ID" \
     --device /dev/dri --network host --shm-size 16g \
     -v "$ARC_MODELS_HOST:/models/host:ro" \
     -v "$ARC_HOST_DIR/input:/data/input" \

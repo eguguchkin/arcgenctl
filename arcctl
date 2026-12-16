@@ -78,7 +78,7 @@ fi
 case "$cmd" in
 start | stop | status | profiles | pull | logs | watch | gen | edit | mesh | video | ui | doctor | uninstall) ;;
 *)
-  echo "unknown command '$cmd'. Commands: start <profile> | stop | status [--json] | profiles | pull <profile> | logs | watch | gen \"prompt\" | edit <image> \"instruction\" | mesh <image> | video \"prompt\" | ui | doctor | uninstall" >&2
+  echo "unknown command '$cmd'. Commands: start [profile] | stop | status [--json] | profiles | pull <profile> | logs | watch | gen \"prompt\" | edit <image> \"instruction\" | mesh <image> | video \"prompt\" | ui | doctor | uninstall" >&2
   exit 1
   ;;
 esac

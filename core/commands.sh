@@ -52,7 +52,7 @@ cmd_start() {
   echo "[3/6] container..."
   if container_running; then
     local cur
-    cur=$(canon_get ARC_PROFILE)
+    cur=$(actual_profile)
     if [ "$cur" = "$pid" ]; then
       die "уже запущен ($ARC_CONTAINER, профиль $pid) — перезапуск того же профиля явный: arcctl stop && arcctl start $pid"
     fi
@@ -111,8 +111,7 @@ cmd_status() {
   [ "${1:-}" = "--json" ] && json_mode=1
   load_profile "$(_active_profile)"
   local active port st api="down" queue="{}" stats="{}"
-  active=$(canon_get ARC_PROFILE)
-  [ -n "$active" ] || active="(не записан — arcctl start <profile>)"
+  active=$(actual_profile)
   port=$(canon_get ARC_PORT); [ -n "$port" ] || port="$ARC_PORT_DEFAULT"
   st=$(container_state)
   if [ "$st" = "running" ] && api_alive "$port"; then
@@ -165,7 +164,7 @@ cmd_pull() {
     *) [ -z "$pid" ] || die "$usage"; pid="$1"; shift ;;
     esac
   done
-  [ -n "$pid" ] || { pid=$(canon_get ARC_PROFILE); [ -n "$pid" ] || pid=qwen21-int8; }
+  [ -n "$pid" ] || { pid=$(actual_profile); }
   [ -z "$hf_token" ] || echo "note: HF-токен профилю не нужен"
   load_profile "$pid"
   alpine_ensure
@@ -248,8 +247,7 @@ cmd_gen() {
   done
   [ -n "$prompt" ] || die "$usage"
   local active port
-  active=$(canon_get ARC_PROFILE)
-  [ -n "$active" ] || active=qwen21-int8
+  active=$(actual_profile)
   [ -z "$want_profile" ] || [ "$want_profile" = "$active" ] ||
     die "сервер исполняет профиль '$active', запрошен '$want_profile' — arcctl stop && arcctl start $want_profile"
   load_profile "$active"
@@ -302,8 +300,7 @@ cmd_edit() {
   *) die "edit: '$image' не png/jpg/webp" ;;
   esac
   local active port
-  active=$(canon_get ARC_PROFILE)
-  [ -n "$active" ] || active=qwen21-int8
+  active=$(actual_profile)
   [ -z "$want_profile" ] || [ "$want_profile" = "$active" ] ||
     die "сервер исполняет профиль '$active', запрошен '$want_profile' — arcctl stop && arcctl start $want_profile"
   load_profile "$active"
@@ -384,7 +381,7 @@ cmd_doctor() {
     echo "[$fail] weights: не хватает файлов — arcctl pull $ARC_PROFILE_ID"
   fi
   s=$(container_state)
-  echo "[$ok] container: $s ($ARC_CONTAINER)"
+  echo "[$ok] container: $s ($ARC_CONTAINER, профиль $(actual_profile))"
   if api_alive "$port"; then
     echo "[$ok] api: http://127.0.0.1:$port отвечает"
   else
