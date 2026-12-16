@@ -37,7 +37,7 @@ load_profile() { # load_profile <id> — source + validate the contract vars
 cmd_profiles() {
   local active
   active=$(canon_get ARC_PROFILE)
-  echo "profiles (medium: image/mesh/video; активный помечен *):"
+  echo "profiles (активный помечен *):"
   echo
   printf '  %-14s %-4s %-10s %s\n' "PROFILE" "GB" "VRAM-GATE" "DESCRIPTION"
   local f id
