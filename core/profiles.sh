@@ -14,7 +14,7 @@ _active_profile() { # активный профиль из канона; деф�
 
 load_profile() { # load_profile <id> — source + validate the contract vars
   local id="$1"
-  profile_exists "$id" || die "profile '$id' not found — see: arcgenctl profiles"
+  profile_exists "$id" || die "profile '$id' not found — see: arcctl profiles"
   # shellcheck disable=SC1090
   source "$(profiles_dir)/$id.sh"
   local v

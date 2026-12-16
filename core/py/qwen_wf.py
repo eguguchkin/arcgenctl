@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Workflow builders for arcgenctl — ComfyUI POST /prompt bodies (Qwen-Image 2.1 turbo int8).
+"""Workflow builders for arcctl — ComfyUI POST /prompt bodies (Qwen-Image 2.1 turbo int8).
 
 gen:  UNETLoader → QwenImage21Cache → CLIPLoader → TextEncodeQwenImage21 →
       RandomNoise/CFGGuider/KSamplerSelect/BasicScheduler → SamplerCustomAdvanced →
@@ -71,13 +71,13 @@ def main():
     p.add_argument("--seed", type=int, required=True)
     p.add_argument("--steps", type=int, default=8)
     p.add_argument("--cfg", type=float, default=1.0)
-    p.add_argument("--prefix", default="arcgenctl/gen")
+    p.add_argument("--prefix", default="arcctl/gen")
     p.add_argument("--w", type=int, default=1024)
     p.add_argument("--h", type=int, default=1024)
     p.add_argument("--image", default="")
     a = p.parse_args()
     wf = build_gen(a) if a.kind == "gen" else build_edit(a)
-    print(json.dumps({"prompt": wf, "client_id": "arcgenctl"}))
+    print(json.dumps({"prompt": wf, "client_id": "arcctl"}))
 
 
 if __name__ == "__main__":

@@ -91,7 +91,7 @@ container_up() { # контейнер с pinned образом; порты/ма�
     --workdir /llm/ComfyUI "$ARC_IMAGE" \
     python main.py --extra-model-paths-config /llm/configs/comfyui_host_models.yaml \
       --input-directory /data/input --output-directory /data/output \
-      --user-directory /data/user $portarg $listen >/dev/null 2>&1 || die "container failed to start — подробности: arcgenctl logs"
+      --user-directory /data/user $portarg $listen >/dev/null 2>&1 || die "container failed to start — подробности: arcctl logs"
 }
 
 container_down() {
@@ -105,7 +105,7 @@ submit_fetch() {
   local port="$1" body="$2" out="$3" timeout="${4:-600}"
   local resp pid st="" h fname sub deadline
   resp=$(api_post_file "$port" "$body" "/prompt")
-  [ -n "$resp" ] || die "submit failed: пустой ответ — сервер жив? (arcgenctl status)"
+  [ -n "$resp" ] || die "submit failed: пустой ответ — сервер жив? (arcctl status)"
   pid=$(printf '%s' "$resp" | python3 -c '
 import json, sys
 d = json.load(sys.stdin)

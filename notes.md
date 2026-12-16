@@ -17,7 +17,7 @@
 ### Edit-тест (2026-12-15, работает)
 Референс `morris_girl_00001_.png` (1024², T2I-прогон 10.53 с) + инструкция «красный шарф» → **20.39 с**. Шарф вписан в моррисовскую стилистику, композиция/фон/детали сохранены (`out/morris_scarf_edit_seed20061218.png`). Граф `bench/workflow_omni_edit.json`.
 
-### Обвязка arcgenctl (2026-12-15, работает)
+### Обвязка arcctl (2026-12-15, работает; 2026-12-16: проект переименован в arcgenctl, скрипт — arcctl)
 UX-паритет с соседним genctl (TheNoise/Strix Halo): тот же набор команд (`start/stop/status/profiles/pull/logs/watch/gen/edit/mesh/video/ui/doctor/uninstall`). Структура как у genctl: диспетчер + `core/` + `profiles/`; канон `.env`; результаты `.data/output/` (папка `out/` — только артефакты экспериментов агента); состояние `.data/`. Автостарта нет (обвязка в OCBOX без systemd хоста) — старт всегда явный.
 Живые проверки: статические `tests/run_checks.sh` (7/7); `profiles/status/ui/doctor/pull` — ok; `gen` — лиса 1.5M (исполнение ~9.5 с, свежий encode+8 шагов), повтор с тем же сидом — из нодового кэша (0.13 с); `edit` — «луна в отражении пруда» по референсу morris_girl (исполнение ~19.7 с, результат `out/genctl_test_edit.png`); полный цикл `stop → start` — пересоздание контейнера + health + smoke 55 с (холодная перезагрузка весов), 1m33s total; `status --json` — profile/container/api/queue.
 Баги, найденные и исправленные при отладке (см. Знания): двойной URL в `api_call`, BusyBox `date +%3N`, autogrow-ключ, stdin-транспорт файлов в probe.
@@ -25,7 +25,7 @@ UX-паритет с соседним genctl (TheNoise/Strix Halo): тот же 
 ### Второй профиль qwen21-base-int8 (2026-12-15, работает)
 Базовый (не-турбо) чекпойнт той же архитектуры: `qwen_image_2.1_int8_convrot.safetensors` (7.26 GB), рецепт — официальный из `Comfy-Org/workflow_templates/benchmarks/image_qwen_image_2_1_t2i.json`: **25 шагов, cfg 1.0, euler, simple**. TE/VAE те же; footprint VRAM тот же ~16.1 GiB.
 Замеры (1024²): cold smoke 74 с (та же перезагрузка весов + 25 шагов); steady gen **28 с** (~0.96 с/шаг — как у turbo ~1.0 с/шаг, медленнее только числом шагов); edit 47 с (edit работает на базе ✓). Замеры — через обвязку (wall с опросом), артефакты `.data/output/base_*.png`.
-Активный профиль на момент конца сессии: `qwen21-int8` (вернулись на турбо через авто-переключение); переключение обратно на базу — `arcgenctl start qwen21-base-int8`.
+Активный профиль на момент конца сессии: `qwen21-int8` (вернулись на турбо через авто-переключение); переключение обратно на базу — `arcctl start qwen21-base-int8`.
 АUTO-SWITCH в `start`: если стек жив с другим профилем — тихий stop + полный start (проверено: base → turbo, 55 с smoke); перезапуск того же профиля — явный отказ «уже запущен» (защита resident-весов от случайного обнуления).
 
 ## Знания и выводы
@@ -51,7 +51,7 @@ UX-паритет с соседним genctl (TheNoise/Strix Halo): тот же 
 - Edit-механика 2.1: `TextEncodeQwenImage21` с `vae` + референсом → VL-токены (qwen3vl) + `reference_latents` (16-ch) в DiT; выходной latent создаётся размером референса — другое разрешение = уплывание edit.
 - Тот же граф + тот же сид → нодовый кэш (0.00 с): для нового прогона менять сид.
 - `QwenImageTextToImageApi` — облачный API, не локальный; шаблонов 2.1 в образе нет, ноды нативные (`TextEncodeQwenImage21`, `QwenImage21Cache`).
-- Примы для HTTP-обвязок поверх podman (уроки отладки arcgenctl): curl не должен получать два URL в одном вызове — качает оба тела подряд, JSON-парсинг ломается молча; файлы для POST/upload передавать через stdin probe (`podman exec -i`, `--data-binary @-`, `-F image=@-`); BusyBox `date +%3N` не поддерживается — таймеры на `date +%s`; `podman logs --since 1m` работает с хоста, но remote-клиент 4.9.3 возвращает пусто — в обвязке использовать `--tail`.
+- Примы для HTTP-обвязок поверх podman (уроки отладки arcctl): curl не должен получать два URL в одном вызове — качает оба тела подряд, JSON-парсинг ломается молча; файлы для POST/upload передавать через stdin probe (`podman exec -i`, `--data-binary @-`, `-F image=@-`); BusyBox `date +%3N` не поддерживается — таймеры на `date +%s`; `podman logs --since 1m` работает с хоста, но remote-клиент 4.9.3 возвращает пусто — в обвязке использовать `--tail`.
 
 **Z-Image (урок).** VAE untiled на 1024² в ggml-SYCL непрактичен: int32-переполнение IM2COL (крэш), патч `-fno-sycl-id-queries-fit-in-int` убирает крэш, но декод висит >6 мин — tiled обязателен.
 

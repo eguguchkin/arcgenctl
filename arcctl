@@ -3,12 +3,12 @@
 # SC2034 — globals consumed by sourced modules (dynamic scoping);
 # SC1091 — sources with a variable CORE_DIR path.
 # === USAGE-BEGIN ===
-# arcgenctl — управление стеком генерации Qwen-Image-2.1 Turbo INT8 на Intel Arc B60.
-# Тот же набор команд, что у arcgenctl (TheNoise/Strix Halo), но движок — prebuilt
+# arcctl — управление стеком генерации Qwen-Image-2.1 Turbo INT8 на Intel Arc B60.
+# Тот же набор команд, что у arcctl (TheNoise/Strix Halo), но движок — prebuilt
 # образ intel/llm-scaler-omni (ComfyUI-XPU, API-only) через podman.
-# Клон = стек: arcgenctl + core/ + profiles/ — код; .env — канон активного профиля;
+# Клон = стек: arcctl + core/ + profiles/ — код; .env — канон активного профиля;
 # .data/ — machine state: output/ (результаты gen/edit/smoke), logs/ (журнал обвязки).
-# out/ проекта — артефакты экспериментов агента, к arcgenctl отношения не имеет.
+# out/ проекта — артефакты экспериментов агента, к arcctl отношения не имеет.
 #
 # Профили: qwen21-int8 (Turbo, 8 шагов — дефолт) и qwen21-base-int8 (Base, 25
 # шагов, quality). Переключение = явный stop + start <profile>; mesh/video — отказ.
@@ -55,7 +55,7 @@ STACK_DIR="${ARC_DIR:-$(dirname "$SELF")}" # env-хук для тестов
 CORE_DIR="$STACK_DIR/core"
 PROFILES_DIR="$STACK_DIR/profiles"
 DATA_DIR="${ARC_DATA_DIR:-$STACK_DIR/.data}"
-OUTPUT_DIR="${ARC_OUTPUT_DIR:-$STACK_DIR/.data/output}" # результаты gen/edit/smoke (конвенция arcgenctl)
+OUTPUT_DIR="${ARC_OUTPUT_DIR:-$STACK_DIR/.data/output}" # результаты gen/edit/smoke (конвенция arcctl)
 LOG_DIR="$DATA_DIR/logs"
 CANON_ENV="${ARC_CANON:-$STACK_DIR/.env}"
 

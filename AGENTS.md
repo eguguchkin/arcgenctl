@@ -1,4 +1,4 @@
-# intel-qwen-image — Qwen-Image 2.1 на Intel Arc Pro B60 (24GB)
+# arcgenctl — Qwen-Image 2.1 (Turbo и Base INT8) на Intel Arc Pro B60 (24GB)
 
 Цель: самый быстрый движок генерации Qwen-Image 2.1 на B60 под Linux, только API (UI не нужен).
 Предыдущий движок sd.cpp удалён (хост-файлы `~/sd.cpp/` сохранены как архив).
@@ -32,10 +32,10 @@
 - Результаты генерации складывать в `out/` проекта (PNG + имена с конфигом).
 - API: `POST /prompt` (workflow JSON) + WebSocket-прогресс; UI не открываем.
 
-## Обвязка arcgenctl (UX-паритет с genctl/TheNoise-стеком)
+## Обвязка arcctl (UX-паритет с genctl/TheNoise-стеком)
 - Команды как у genctl: `start <profile>` · `stop` · `status [--json]` · `profiles` · `pull` · `logs [-f -n]` · `watch` · `gen "..."` · `edit img.png "..."` · `mesh/video` (отказ — image-only) · `ui` · `doctor` · `uninstall [--purge-models --purge-image --yes]`.
-- Профили: `qwen21-int8` (turbo, 8 шагов, дефолт) и `qwen21-base-int8` (база, 25 шагов, quality — официальный рецепт Comfy-Org); переключение = `start <profile>` (живой стек с другим профилем останавливается сам, тот же профиль — явный stop+start); канон активного профиля — `.env`; результаты — `.data/output/` (конвенция genctl; `out/` — только артефакты экспериментов агента, arcgenctl туда не пишет); самопроверка — `tests/run_checks.sh` (статическая), живые прогоны — журнал в notes.md.
-- Реализация: `arcgenctl` (диспетчер) + `core/{common,profiles,container,commands}.sh` + `core/py/qwen_wf.py` (билдеры workflow). Весь HTTP — через probe-контейнер (host net); файлы (тело POST, upload картинки) — через stdin probe. Графы: BasicScheduler(simple) — канонический шедул (проверен визуально на паритет качества с пресетом), edit — `images.image_1` + `resolution 0`.
+- Профили: `qwen21-int8` (turbo, 8 шагов, дефолт) и `qwen21-base-int8` (база, 25 шагов, quality — официальный рецепт Comfy-Org); переключение = `start <profile>` (живой стек с другим профилем останавливается сам, тот же профиль — явный stop+start); канон активного профиля — `.env`; результаты — `.data/output/` (конвенция genctl; `out/` — только артефакты экспериментов агента, arcctl туда не пишет); самопроверка — `tests/run_checks.sh` (статическая), живые прогоны — журнал в notes.md.
+- Реализация: `arcctl` (диспетчер) + `core/{common,profiles,container,commands}.sh` + `core/py/qwen_wf.py` (билдеры workflow). Весь HTTP — через probe-контейнер (host net); файлы (тело POST, upload картинки) — через stdin probe. Графы: BasicScheduler(simple) — канонический шедул (проверен визуально на паритет качества с пресетом), edit — `images.image_1` + `resolution 0`.
 - Отличия от genctl: автостарта нет — обвязка живёт в OCBOX-контейнере и работает с podman через remote-сокет, доступа к systemd хоста нет, поэтому старт всегда явный (на хосте автостарт делается systemd user unit / Quadlet — могу добавить по запросу); watch — поток-режим (у ComfyUI нет /jobs).
 
 ## Клоны для чтения кода (/workspace/)

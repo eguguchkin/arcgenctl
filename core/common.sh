@@ -1,8 +1,8 @@
 # ── common.sh: примитивы (die/time/json/canon/лог) ──────────────────────────
-# Динамический скоуп: функции читают globals диспетчера (arcgenctl: STACK_DIR,
+# Динамический скоуп: функции читают globals диспетчера (arcctl: STACK_DIR,
 # CANON_ENV, DATA_DIR, LOG_DIR, PODMAN, ARC_PROBE, ARC_CONTAINER...).
 
-die() { echo "arcgenctl: $*" >&2; exit 1; }
+die() { echo "arcctl: $*" >&2; exit 1; }
 
 isint() { case "$1" in '' | *[!0-9]*) return 1 ;; *) return 0 ;; esac; }
 
@@ -10,7 +10,7 @@ ts() { date +%Y%m%d-%H%M%S; }
 
 log_line() { # append to the wrapper journal
   mkdir -p "$LOG_DIR"
-  echo "$(date '+%Y-%m-%d %H:%M:%S') $*" >> "$LOG_DIR/arcgenctl.log"
+  echo "$(date '+%Y-%m-%d %H:%M:%S') $*" >> "$LOG_DIR/arcctl.log"
 }
 
 json_escape() { python3 -c 'import json, sys; print(json.dumps(sys.argv[1])[1:-1])' "$1"; }
