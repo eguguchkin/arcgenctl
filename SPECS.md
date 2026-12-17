@@ -71,6 +71,7 @@
 - `POST /v1/images/edits` и `POST /v1/images/variations` — multipart `image` (png/jpg/webp) + `prompt`-инструкция (+ `model?`, `seed?`, `steps?`); `size` игнорируется — латент = размер референса;
 - `GET /v1/health` — passthrough `{system_stats, queue}` движка;
 - `GET /v1/files/<name>` — раздача результата (png);
+- файл результата пишет движок (SaveImage → `.data/output/api/`); шлюз своей копии не создаёт и `/view` не вызывает — отдаёт файл движка;
 - валидация: prompt обязателен, `size` 256..2560 по стороне, `steps` 1..100, `seed` int; ошибки — OpenAI-форма `{error:{message,type,code}}`, движок недоступен → 503;
 - параллельные запросы — очередь движка (у каждого свой `prompt_id`).
 
@@ -82,7 +83,7 @@
 
 | Команда | Семантика |
 |---|---|
-| `start [profile] [--port N] [--bind A] [--no-autostart]` | preflight (podman/GPU) → mkdir `.data` → недостающие веса (HF) → останов чужого/другого профиля (ожидание освобождения порта до 15 с) → контейнер движка → health → smoke-генерация через шлюз (1024², сид 20061215) → canon `.env` → установка автостарта |
+| `start [profile] [--port N] [--bind A] [--no-autostart]` | preflight (podman/GPU) → mkdir `.data` → ретеншен `api/` (последние `ARC_API_KEEP`) → недостающие веса (HF) → останов чужого/другого профиля (ожидание освобождения порта до 15 с) → контейнер движка → рестарт шлюза (подхват кода) → health → smoke-генерация через шлюз (1024², сид 20061215) → canon `.env` → установка автостарта |
 | `stop` | останавливает оба контейнера и снимает автостарт |
 | `status [--json]` | профиль, контейнер, api, очередь |
 | `profiles` | таблица профилей, активный помечен |
@@ -96,6 +97,7 @@
 ## Автостарт
 
 - `start` генерирует `~/.config/systemd/user/arcgenctl-stack.service` из путей клона: `Type=oneshot`, `RemainAfterExit=yes`, без `Restart` (явный `stop` обязан держать стек вниз), enable симлинком в `default.target.wants`; `stop`/`uninstall` снимают юнит.
+- Ретеншен API-результатов: каждый `start` оставляет в `.data/output/api/` последние `ARC_API_KEEP` файлов (100), старше — удаляет.
 - Юнит: две `ExecStart` — движок, затем шлюз; каждая `podman start <c> || { rm -f; podman run … }` (start-else-create).
 - `loginctl enable-linger <user>` — best-effort из `start` (polkit self-service обычно разрешает без sudo); без linger user-юниты стартуют только при первом логине. `doctor` проверяет юнит и linger.
 

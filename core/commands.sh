@@ -52,6 +52,15 @@ UNIT
   fi
 }
 
+_api_retention() { # ретеншен результатов API: держим последние $ARC_API_KEEP файлов, старше — удаляем
+  local keep="${ARC_API_KEEP:-100}" dir="$OUTPUT_DIR/api" n
+  [ -d "$dir" ] || return 0
+  n=$(ls -1 "$dir" 2>/dev/null | wc -l)
+  [ "$n" -le "$keep" ] && return 0
+  ls -1t "$dir" | tail -n +"$((keep + 1))" | while IFS= read -r f; do rm -f "$dir/$f"; done
+  echo "  retention: удалено $((n - keep)) старых файлов api/ (лимит $keep)"
+}
+
 _autostart_remove() { # снять boot-юнит + симлинк (+ legacy имя из ранних версий)
   local udir="$HOME/.config/systemd/user"
   rm -f "$udir/$AUTOSTART_UNIT" "$udir/default.target.wants/$AUTOSTART_UNIT" \
@@ -79,8 +88,10 @@ cmd_start() {
   echo "[1/6] preflight..."
   "$PODMAN" info >/dev/null 2>&1 || die "podman недоступен (CONTAINER_HOST?) — проверь: podman ps"
   mkdir -p "$DATA_DIR/input" "$DATA_DIR/output" "$DATA_DIR/user" "$ARC_MODELS_HOST" # первый запуск
+  _api_retention
   alpine_ensure
   probe_ensure
+  "$PODMAN" restart "$ARC_PROBE" >/dev/null 2>&1 || true # шлюз подхватывает свежий код из /app после pull
   "$PODMAN" run --rm --device /dev/dri alpine:3 ls /dev/dri >/dev/null 2>&1 ||
     die "GPU /dev/dri недоступна на podman-хосте"
   echo "[2/6] weights + image..."

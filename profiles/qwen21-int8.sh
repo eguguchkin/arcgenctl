@@ -20,4 +20,5 @@ ARC_WEIGHTS_HF="https://huggingface.co/Comfy-Org/Qwen-Image-2.1/resolve/main"
 ARC_STEPS_DEFAULT=8
 ARC_CFG=1.0
 ARC_SIZE_DEFAULT=1024x1024
+ARC_API_KEEP=100
 ARC_SMOKE_PROMPT='a lone lighthouse on a rocky coast at sunset, cinematic photograph, warm golden light, gentle waves, a weathered wooden sign in the foreground reading "LIGHTHOUSE"'

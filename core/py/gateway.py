@@ -23,7 +23,6 @@ import re
 import subprocess
 import time
 import urllib.error
-import urllib.parse
 import urllib.request
 import uuid
 from email.parser import BytesParser
@@ -118,6 +117,8 @@ def edit(prompt, seed, steps, cfg, dit, filename, data, prefix):
 
 
 def submit_and_fetch(wf):
+    """Поллинг /history; возвращает имя файла, который движок уже записал в свой
+    output-маунт (= ARC_FILES_DIR шлюза). /view не нужен — файл читается с диска."""
     resp = json.loads(engine("POST", "/prompt", json.dumps(wf).encode(),
                              {"Content-Type": "application/json"}, 60))
     if resp.get("node_errors"):
@@ -131,10 +132,7 @@ def submit_and_fetch(wf):
         if st == "success":
             for o in (e.get("outputs") or {}).values():
                 for im in o.get("images") or []:
-                    q = ("?filename=" + urllib.parse.quote(im.get("filename", ""))
-                         + "&subfolder=" + urllib.parse.quote(im.get("subfolder", ""))
-                         + "&type=output")
-                    return engine("GET", "/view" + q, timeout=120)
+                    return im.get("filename", "")
             raise EngineError("в outputs нет изображения")
         if st == "error":
             raise EngineError("execution failed: " + json.dumps((e.get("status") or {}).get("messages", []))[:800])
@@ -283,10 +281,8 @@ class Handler(BaseHTTPRequestHandler):
         names = []
         for i in range(n):
             s = seed if seed is not None else int.from_bytes(os.urandom(6), "big")
-            png = generate(prompt, s + i, steps, p["cfg"], p["dit"], w, h, f"api/gen-{time.time_ns()}")
-            name = f"gen-{time.time_ns()}.png"
-            open(os.path.join(FILES_DIR, name), "wb").write(png)
-            names.append(name)
+            # файл уже записан движком в output-маунт — шлюз своей копии не пишет
+            names.append(generate(prompt, s + i, steps, p["cfg"], p["dit"], w, h, f"api/gen-{time.time_ns()}"))
         self._emit(names, pid, t0, seed=s, steps=steps)
 
     def _edit(self):
@@ -314,9 +310,7 @@ class Handler(BaseHTTPRequestHandler):
         p = profile_params(pid)
         steps = steps or p["steps"]
         s = seed if seed is not None else int.from_bytes(os.urandom(6), "big")
-        png = edit(prompt, s, steps, p["cfg"], p["dit"], filename, image, f"api/edit-{time.time_ns()}")
-        name = f"edit-{time.time_ns()}.png"
-        open(os.path.join(FILES_DIR, name), "wb").write(png)
+        name = edit(prompt, s, steps, p["cfg"], p["dit"], filename, image, f"api/edit-{time.time_ns()}")
         self._emit([name], pid, t0, seed=s, steps=steps)
 
 
