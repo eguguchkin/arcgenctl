@@ -8,6 +8,7 @@ probe_run() { # полная версия контейнера: шлюз OpenAI 
   local eport; eport=$(canon_get ARC_PORT); eport=${eport:-$ARC_PORT_DEFAULT}
   "$PODMAN" run -d --name "$ARC_PROBE" --network host \
     -e ARC_ENGINE_URL="http://127.0.0.1:$eport" \
+    -e ARC_DEFAULT_MODEL="$ARC_PROFILE_ID" \
     ${ARC_API_PORT:+-e ARC_API_PORT=$ARC_API_PORT} \
     -e ARC_FILES_DIR=/data/output/api \
     -v "$STACK_DIR:/app:ro" -v "$OUTPUT_DIR:/data/output" \

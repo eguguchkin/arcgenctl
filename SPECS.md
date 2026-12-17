@@ -65,7 +65,7 @@
 
 **Адреса шлюза** (`0.0.0.0:8189`): локально и из host-net контейнеров — `http://127.0.0.1:8189/v1`; из LAN — `http://<host-ip>:8189/v1`; из bridge-контейнеров — IP хоста. Движок — `:8188`.
 
-**Шлюз** (stdlib; `model` = id профиля, неизвестный → 400):
+**Шлюз** (stdlib; `model` = id профиля, неизвестный → 400; без `model` — `ARC_DEFAULT_MODEL`, он же профиль активного `start`):
 - `GET /v1/models` — список профилей;
 - `POST /v1/images/generations` — `{prompt, model?, size "WxH"?, n 1..8?, seed?, steps?}` → `{created, model, data:[{b64_json, url}], usage:{total_seconds}, seed, steps}`; ответ всегда содержит и `b64_json`, и `url`;
 - `POST /v1/images/edits` и `POST /v1/images/variations` — multipart `image` (png/jpg/webp) + `prompt`-инструкция (+ `model?`, `seed?`, `steps?`); `size` игнорируется — латент = размер референса;

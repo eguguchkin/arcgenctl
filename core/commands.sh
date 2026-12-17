@@ -39,7 +39,7 @@ Type=oneshot
 RemainAfterExit=yes
 # no Restart: arcctl stop keeps the stack down AND removes this unit (start re-installs it)
 ExecStart=/bin/sh -c "podman start $ARC_CONTAINER 2>/dev/null || { podman rm -f $ARC_CONTAINER $ARC_CONTAINER_LEGACY 2>/dev/null; podman run -d --name $ARC_CONTAINER --label arcgenctl.profile=$ARC_PROFILE_ID --device /dev/dri --network host --shm-size 16g -v $ARC_MODELS_HOST:/models/host:ro -v $DATA_DIR/input:/data/input -v $DATA_DIR/output:/data/output -v $DATA_DIR/user:/data/user --workdir /llm/ComfyUI $ARC_IMAGE python main.py --extra-model-paths-config /llm/configs/comfyui_host_models.yaml --input-directory /data/input --output-directory /data/output --user-directory /data/user --listen $bind; }"
-ExecStart=/bin/sh -c "podman start $ARC_PROBE 2>/dev/null || { podman rm -f $ARC_PROBE 2>/dev/null; podman run -d --name $ARC_PROBE --network host -e ARC_ENGINE_URL=http://127.0.0.1:$port -e ARC_FILES_DIR=/data/output/api -v $STACK_DIR:/app:ro -v $OUTPUT_DIR:/data/output alpine:3 sh -c 'apk add -q curl python3 && exec python3 /app/core/py/gateway.py'; }"
+ExecStart=/bin/sh -c "podman start $ARC_PROBE 2>/dev/null || { podman rm -f $ARC_PROBE 2>/dev/null; podman run -d --name $ARC_PROBE --network host -e ARC_ENGINE_URL=http://127.0.0.1:$port -e ARC_DEFAULT_MODEL=$ARC_PROFILE_ID -e ARC_FILES_DIR=/data/output/api -v $STACK_DIR:/app:ro -v $OUTPUT_DIR:/data/output alpine:3 sh -c 'apk add -q curl python3 && exec python3 /app/core/py/gateway.py'; }"
 
 [Install]
 WantedBy=default.target
@@ -91,7 +91,8 @@ cmd_start() {
   _api_retention
   alpine_ensure
   probe_ensure
-  "$PODMAN" restart "$ARC_PROBE" >/dev/null 2>&1 || true # шлюз подхватывает свежий код из /app после pull
+  "$PODMAN" rm -f "$ARC_PROBE" >/dev/null 2>&1 || true # пересоздать: свежий код + env (ARC_DEFAULT_MODEL = текущий профиль)
+  probe_ensure
   "$PODMAN" run --rm --device /dev/dri alpine:3 ls /dev/dri >/dev/null 2>&1 ||
     die "GPU /dev/dri недоступна на podman-хосте"
   echo "[2/6] weights + image..."
