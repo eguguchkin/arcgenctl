@@ -133,6 +133,7 @@ container_up() { # контейнер с pinned образом; порты/ма�
   "$PODMAN" run -d --name "$ARC_CONTAINER" \
     --label "arcgenctl.profile=$ARC_PROFILE_ID" \
     --device /dev/dri --network host --shm-size 16g \
+    --memory "$ARC_ENGINE_RAM" \
     -v "$ARC_MODELS_HOST:/models/host:ro" \
     -v "$DATA_DIR/input:/data/input" \
     -v "$DATA_DIR/output:/data/output" \
@@ -140,7 +141,7 @@ container_up() { # контейнер с pinned образом; порты/ма�
     --workdir /llm/ComfyUI "$ARC_IMAGE" \
     python main.py --extra-model-paths-config /llm/configs/comfyui_host_models.yaml \
       --input-directory /data/input --output-directory /data/output \
-      --user-directory /data/user $portarg $listen >/dev/null 2>&1 || die "container failed to start — подробности: arcctl logs"
+      --user-directory /data/user $portarg $listen $ARC_ENGINE_ARGS >/dev/null 2>&1 || die "container failed to start — подробности: arcctl logs"
 }
 
 container_down() { # останов+удаление движка; отсутствующий контейнер — не ошибка, реальный сбой — die
