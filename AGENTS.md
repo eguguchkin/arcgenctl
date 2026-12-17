@@ -35,3 +35,11 @@
 - Python — только stdlib: `core/py/qwen_wf.py` (билдеры workflow-JSON), `core/py/gateway.py` (шлюз).
 - Сообщения — по-русски, кратко, с готовой следующей командой.
 - Машинные имена: контейнер движка `arcgenctl-comfyui`, шлюз/probe `arcgenctl-api`, юнит `arcgenctl-stack.service`.
+
+## Спутники для чтения кода (dev-среда, вне репозитория)
+
+Read-only клоны в `/workspace` — источник ответов «как это устроено внутри»; не часть продукта, состояние может отставать от pinned-образа:
+
+- `/workspace/ComfyUI` — upstream сервер (`github.com/comfyanonymous/ComfyUI`): роуты API, механика workflow-графов, обработка сигналов.
+- `/workspace/llm-scaler` (`github.com/intel/llm-scaler`) — начинка образа: `omni/`, `omni_xpu_kernel/` (int8-ядра), `patches/`, `docker/Dockerfile(.full)`, `entrypoints/`, тесты контракта ComfyUI.
+- `/workspace/comfy-kitchen-xpu` (`github.com/xiangyuT/comfy-kitchen-xpu`) — ConvRot W4A4/DPAS ядра (Battlemage) для int8-convrot весов.
