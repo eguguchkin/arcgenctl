@@ -28,7 +28,7 @@ load_profile() { # load_profile <id> — source + validate the contract vars
   for v in ARC_PROFILE_ID ARC_PROFILE_DESC ARC_MEDIUM ARC_IMAGE \
     ARC_CONTAINER ARC_PROBE ARC_PORT_DEFAULT ARC_BIND_DEFAULT \
     ARC_MODELS_HOST ARC_WEIGHTS ARC_STEPS_DEFAULT ARC_CFG \
-    ARC_SIZE_DEFAULT ARC_ENGINE_RAM ARC_ENGINE_ARGS; do
+    ARC_SIZE_DEFAULT ARC_ENGINE_ARGS; do
     [ -n "${!v:-}" ] || die "profile '$id' broken: missing $v"
   done
   [ "$ARC_PROFILE_ID" = "$id" ] || die "profile '$id' broken: ARC_PROFILE_ID mismatch ($ARC_PROFILE_ID)"

@@ -133,7 +133,6 @@ container_up() { # контейнер с pinned образом; порты/ма�
   "$PODMAN" run -d --name "$ARC_CONTAINER" \
     --label "arcgenctl.profile=$ARC_PROFILE_ID" \
     --device /dev/dri --network host --shm-size 16g \
-    --memory "$ARC_ENGINE_RAM" \
     -v "$ARC_MODELS_HOST:/models/host:ro" \
     -v "$DATA_DIR/input:/data/input" \
     -v "$DATA_DIR/output:/data/output" \

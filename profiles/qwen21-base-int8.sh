@@ -7,7 +7,6 @@ ARC_PROFILE_DESC="Qwen-Image-2.1 Base INT8-ConvRot (gen+edit, quality)"
 ARC_MEDIUM=image
 ARC_MODEL_GB=16
 ARC_VRAM_GATE_GIB=22
-ARC_ENGINE_RAM=28g                       # cgroup-лимит RAM контейнера движка (backstop; хост 32 ГБ, worst-case anon ~26 ГБ)
 ARC_ENGINE_ARGS="--reserve-vram 0.8"     # запас VRAM хосту: 800 МБ (аргумент ComfyUI, единица — ГиБ)
 ARC_IMAGE=intel/llm-scaler-omni:0.2.0-b3   # pinned, никогда не latest
 ARC_CONTAINER=arcgenctl-comfyui

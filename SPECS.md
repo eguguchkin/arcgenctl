@@ -19,8 +19,7 @@
 ## Контейнеры
 
 **Движок `arcgenctl-comfyui`** (host net, порт 8188):
-- образ `intel/llm-scaler-omni:0.2.0-b3` (pinned), `--device /dev/dri`, `--shm-size 16g`;
-- `--memory $ARC_ENGINE_RAM` (28g) — backstop-лимит cgroups: worst-case anon движка ~26 ГБ (рантайм + кэш выгрузки 2×DiT + TE) на хосте 32 ГБ; основной регулятор — собственный ram-cache release ComfyUI (порог ~10% RAM); page cache в лимите реклеймится;
+- образ `intel/llm-scaler-omni:0.2.0-b3` (pinned), `--device /dev/dri`, `--shm-size 16g`; без cgroup-лимита RAM — регулятор потребления памяти только собственный ram-cache release ComfyUI (порог ~10% RAM);
 - аргументы ComfyUI из профиля (`$ARC_ENGINE_ARGS`): `--reserve-vram 0.8` — 800 МБ запаса VRAM под хост/десктоп (учётная поправка в решениях загрузки/выгрузки; единица аргумента — ГиБ);
 - маунты: `.data/models → /models/host:ro`, `.data/{input,output,user} → /data/*`;
 - команда: `python main.py --extra-model-paths-config /llm/configs/comfyui_host_models.yaml … --listen <bind> --port <port>`;
