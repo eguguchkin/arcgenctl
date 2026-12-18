@@ -7,7 +7,8 @@ gen:  UNETLoader → QwenImage21Cache → CLIPLoader → TextEncodeQwenImage21 �
       (неквадрат) — пустой латент это нули, апскейл нулей остаётся нулями.
 edit: то же + LoadImage на каждый референс → images.image_N узла TextEncodeQwenImage21
       (до 16 слотов узла; шлюз ограничивает 1..3). Латент создаётся размером ПЕРВОГО
-      референса (resolution=0 — каждый в своём размере, кратно 32).
+      референса (resolution — каждый референс приводится к ~resolution² с сохранением
+      пропорций; 0 = родное разрешение — медленно для больших фото, шлюз по умолчанию 1024).
 """
 import argparse
 import json
@@ -55,7 +56,7 @@ def build_gen(args):
 def build_edit(args):
     wf = _base(args)
     inputs = {"clip": ["3", 0], "vae": ["5", 0], "prompt": args.prompt, "negative_prompt": "",
-              "resolution": 0}
+              "resolution": int(args.resolution)}
     for i, name in enumerate(args.images, 1):
         nid = str(13 + i)  # 14, 15, 16 — LoadImage на каждый референс
         wf[nid] = {"class_type": "LoadImage", "inputs": {"image": name}}
@@ -79,6 +80,7 @@ def main():
     p.add_argument("--w", type=int, default=1024)
     p.add_argument("--h", type=int, default=1024)
     p.add_argument("--image", action="append", default=[], dest="images")  # повторяемый: референс 1..N
+    p.add_argument("--resolution", type=int, default=1024)  # 0 = родное разрешение референса
     a = p.parse_args()
     wf = build_gen(a) if a.kind == "gen" else build_edit(a)
     print(json.dumps({"prompt": wf, "client_id": "arcctl"}))

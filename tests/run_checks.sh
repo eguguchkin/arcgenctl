@@ -48,15 +48,19 @@ assert (u["width"], u["height"]) == (64, 40), (u["width"], u["height"])
 assert d["11"]["inputs"]["latent_image"] == [ups[0], 0]
 EOF
 
-step "wf builder: edit 1 ref — dotted key images.image_1, LoadImage, resolution 0"
+step "wf builder: edit 1 ref — images.image_1, LoadImage, resolution default 1024"
 python3 core/py/qwen_wf.py edit --prompt "t" --seed 2 --image "x.png" > /tmp/wf_edit.json 2>/dev/null
 python3 - <<'EOF' && ok || bad
 import json
 d = json.load(open("/tmp/wf_edit.json"))["prompt"]
-assert d["4"]["inputs"]["resolution"] == 0
+assert d["4"]["inputs"]["resolution"] == 1024
 assert d["4"]["inputs"]["images.image_1"] == ["14", 0]
 assert d["14"]["class_type"] == "LoadImage" and d["14"]["inputs"]["image"] == "x.png"
 EOF
+
+step "wf builder: edit resolution=0 — родное разрешение референса"
+python3 core/py/qwen_wf.py edit --prompt "t" --seed 2 --image x.png --resolution 0 > /tmp/wf_edit0.json 2>/dev/null
+python3 -c 'import json; d=json.load(open("/tmp/wf_edit0.json"))["prompt"]; assert d["4"]["inputs"]["resolution"] == 0' && ok || bad
 
 step "wf builder: edit 3 refs — images.image_1..3, latent от первого референса"
 python3 core/py/qwen_wf.py edit --prompt "t" --seed 2 --image a.png --image b.png --image c.png > /tmp/wf_edit3.json 2>/dev/null

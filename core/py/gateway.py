@@ -82,13 +82,15 @@ def engine(method, path, body=None, headers=None, timeout=60):
         return r.read()
 
 
-def build_wf(kind, prompt, seed, steps, cfg, dit, prefix, images=None, w=None, h=None):
+def build_wf(kind, prompt, seed, steps, cfg, dit, prefix, images=None, w=None, h=None, resolution=None):
     argv = ["python3", WF_PY, kind, "--prompt", prompt, "--seed", str(seed),
             "--steps", str(steps), "--cfg", str(cfg), "--dit", dit, "--prefix", prefix]
     if w is not None:
         argv += ["--w", str(w), "--h", str(h)]
     for im in images or []:
         argv += ["--image", im]
+    if resolution is not None:
+        argv += ["--resolution", str(resolution)]
     r = subprocess.run(argv, capture_output=True, text=True, timeout=60)
     if r.returncode != 0:
         raise EngineError("wf builder: " + (r.stderr.strip() or "unknown")[-400:])
@@ -108,14 +110,14 @@ def generate(prompt, seed, steps, cfg, dit, w, h, prefix):
     return submit_and_fetch(wf)
 
 
-def edit(prompt, seed, steps, cfg, dit, refs, prefix):
+def edit(prompt, seed, steps, cfg, dit, refs, prefix, resolution=None):
     names = []
     for filename, data in refs:
         uname = upload_image(filename, data)
         if not uname:
             raise EngineError("upload failed: пустой ответ движка")
         names.append(uname)
-    wf = build_wf("edit", prompt, seed, steps, cfg, dit, prefix, images=names)
+    wf = build_wf("edit", prompt, seed, steps, cfg, dit, prefix, images=names, resolution=resolution)
     return submit_and_fetch(wf)
 
 
@@ -310,11 +312,21 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError("max 3 reference images (repeat multipart field 'image')")
         if not prompt:
             raise ValueError("prompt (instruction) is required")
-        pid, seed, steps, _ = self._common(fields)  # size игнорируется: latent = размер первого референса
+        pid, seed, steps, _ = self._common(fields)  # size игнорируется: латент строится из референса
+        res = fields.get("resolution")
+        if res not in (None, ""):
+            try:
+                res = int(res)
+            except (TypeError, ValueError):
+                raise ValueError("resolution must be an integer")
+            if not 0 <= res <= 2560:
+                raise ValueError("resolution must be 0..2560 (0 = native reference size)")
+        else:
+            res = None  # дефолт билдера — 1024
         p = profile_params(pid)
         steps = steps or p["steps"]
         s = seed if seed is not None else int.from_bytes(os.urandom(6), "big")
-        name = edit(prompt, s, steps, p["cfg"], p["dit"], refs, f"api/edit-{time.time_ns()}")
+        name = edit(prompt, s, steps, p["cfg"], p["dit"], refs, f"api/edit-{time.time_ns()}", resolution=res)
         self._emit([name], pid, t0, seed=s, steps=steps)
 
 
