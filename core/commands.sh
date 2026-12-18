@@ -285,15 +285,16 @@ print(json.dumps(d))' "$prompt" "$model" "$steps" "$seed" "$size")
 }
 
 cmd_edit() {
-  local usage='usage: arcctl edit <image> [image2 image3] "instruction" [--profile P] [--out F] [--steps N] [--seed N]'
+  local usage='usage: arcctl edit <image> [image2 image3] "instruction" [--profile P] [--out F] [--steps N] [--seed N] [--resolution N]'
   local -a pos=()
-  local prompt="" want_profile="" out="" steps="" seed="" a
+  local prompt="" want_profile="" out="" steps="" seed="" resolution="" a
   while [ $# -gt 0 ]; do
     case "$1" in
     --profile) [ $# -ge 2 ] || die "$usage"; want_profile="$2"; shift 2 ;;
     --out) [ $# -ge 2 ] || die "$usage"; out="$2"; shift 2 ;;
     --steps) [ $# -ge 2 ] || die "$usage"; steps="$2"; isint "$steps" || die "edit: --steps is not a number"; shift 2 ;;
     --seed) [ $# -ge 2 ] || die "$usage"; seed="$2"; isint "$seed" || die "edit: --seed is not a number"; shift 2 ;;
+    --resolution) [ $# -ge 2 ] || die "$usage"; resolution="$2"; isint "$resolution" || die "edit: --resolution is not a number"; shift 2 ;;
     -*) die "edit: unknown flag '$1' — $usage" ;;
     *) pos+=("$1"); shift ;;
     esac
@@ -332,6 +333,7 @@ cmd_edit() {
   args+=(-F "model=$model" --form-string "prompt=$prompt")
   [ -n "$steps" ] && args+=(-F "steps=$steps")
   [ -n "$seed" ] && args+=(-F "seed=$seed")
+  [ -n "$resolution" ] && args+=(-F "resolution=$resolution")
   local t0 dt resp seed_steps
   t0=$(date +%s)
   resp=$("$PODMAN" exec "$ARC_PROBE" curl -s --max-time 960 -X POST \
