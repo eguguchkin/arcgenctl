@@ -5,8 +5,9 @@ gen:  UNETLoader → QwenImage21Cache → CLIPLoader → TextEncodeQwenImage21 �
       RandomNoise/CFGGuider/KSamplerSelect/BasicScheduler → SamplerCustomAdvanced →
       VAEDecode → SaveImage. Latent: узел encode (квадрат) или LatentUpscale-нулей
       (неквадрат) — пустой латент это нули, апскейл нулей остаётся нулями.
-edit: то же + LoadImage (загружен через /upload/image) → reference_latents; латент
-      создаётся размером референса (resolution=0 — референс в своём размере).
+edit: то же + LoadImage на каждый референс → images.image_N узла TextEncodeQwenImage21
+      (до 16 слотов узла; шлюз ограничивает 1..3). Латент создаётся размером ПЕРВОГО
+      референса (resolution=0 — каждый в своём размере, кратно 32).
 """
 import argparse
 import json
@@ -53,13 +54,16 @@ def build_gen(args):
 
 def build_edit(args):
     wf = _base(args)
-    wf["0"] = {"class_type": "LoadImage", "inputs": {"image": args.image}}
-    wf["4"] = {"class_type": "TextEncodeQwenImage21", "inputs": {
-        "clip": ["3", 0], "vae": ["5", 0], "prompt": args.prompt, "negative_prompt": "",
-        "resolution": 0, "images.image_1": ["0", 0]}}
+    inputs = {"clip": ["3", 0], "vae": ["5", 0], "prompt": args.prompt, "negative_prompt": "",
+              "resolution": 0}
+    for i, name in enumerate(args.images, 1):
+        nid = str(13 + i)  # 14, 15, 16 — LoadImage на каждый референс
+        wf[nid] = {"class_type": "LoadImage", "inputs": {"image": name}}
+        inputs[f"images.image_{i}"] = [nid, 0]
+    wf["4"] = {"class_type": "TextEncodeQwenImage21", "inputs": inputs}
     wf["7"]["inputs"]["positive"] = ["4", 0]
     wf["7"]["inputs"]["negative"] = ["4", 1]
-    wf["11"]["inputs"]["latent_image"] = ["4", 2]
+    wf["11"]["inputs"]["latent_image"] = ["4", 2]  # размер = первый референс
     return wf
 
 
@@ -74,7 +78,7 @@ def main():
     p.add_argument("--prefix", default="arcctl/gen")
     p.add_argument("--w", type=int, default=1024)
     p.add_argument("--h", type=int, default=1024)
-    p.add_argument("--image", default="")
+    p.add_argument("--image", action="append", default=[], dest="images")  # повторяемый: референс 1..N
     a = p.parse_args()
     wf = build_gen(a) if a.kind == "gen" else build_edit(a)
     print(json.dumps({"prompt": wf, "client_id": "arcctl"}))

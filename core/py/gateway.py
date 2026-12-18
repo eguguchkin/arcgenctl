@@ -82,13 +82,13 @@ def engine(method, path, body=None, headers=None, timeout=60):
         return r.read()
 
 
-def build_wf(kind, prompt, seed, steps, cfg, dit, prefix, image=None, w=None, h=None):
+def build_wf(kind, prompt, seed, steps, cfg, dit, prefix, images=None, w=None, h=None):
     argv = ["python3", WF_PY, kind, "--prompt", prompt, "--seed", str(seed),
             "--steps", str(steps), "--cfg", str(cfg), "--dit", dit, "--prefix", prefix]
     if w is not None:
         argv += ["--w", str(w), "--h", str(h)]
-    if image:
-        argv += ["--image", image]
+    for im in images or []:
+        argv += ["--image", im]
     r = subprocess.run(argv, capture_output=True, text=True, timeout=60)
     if r.returncode != 0:
         raise EngineError("wf builder: " + (r.stderr.strip() or "unknown")[-400:])
@@ -108,11 +108,14 @@ def generate(prompt, seed, steps, cfg, dit, w, h, prefix):
     return submit_and_fetch(wf)
 
 
-def edit(prompt, seed, steps, cfg, dit, filename, data, prefix):
-    uname = upload_image(filename, data)
-    if not uname:
-        raise EngineError("upload failed: пустой ответ движка")
-    wf = build_wf("edit", prompt, seed, steps, cfg, dit, prefix, image=uname)
+def edit(prompt, seed, steps, cfg, dit, refs, prefix):
+    names = []
+    for filename, data in refs:
+        uname = upload_image(filename, data)
+        if not uname:
+            raise EngineError("upload failed: пустой ответ движка")
+        names.append(uname)
+    wf = build_wf("edit", prompt, seed, steps, cfg, dit, prefix, images=names)
     return submit_and_fetch(wf)
 
 
@@ -289,12 +292,11 @@ class Handler(BaseHTTPRequestHandler):
         t0 = time.time()
         msg = BytesParser(policy=email_policy).parsebytes(
             b"Content-Type: " + self.headers.get("Content-Type", "").encode() + b"\r\n\r\n" + self._body())
-        fields, image, filename = {}, None, None
+        fields, refs = {}, []
         try:
             for part in msg.iter_parts():
-                if part.get_filename() and image is None:
-                    image = part.get_payload(decode=True)
-                    filename = part.get_filename()
+                if part.get_filename():
+                    refs.append((part.get_filename(), part.get_payload(decode=True) or b""))
                 else:
                     name = part.get_param("name", header="content-disposition")
                     if name:
@@ -302,15 +304,17 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e:
             raise ValueError(f"bad multipart body: {e}")
         prompt = fields.get("prompt", "").strip()
-        if not image:
-            raise ValueError("image file is required (multipart field 'image')")
+        if not refs or not all(d for _, d in refs):
+            raise ValueError("image file is required (multipart field 'image', 1..3 references)")
+        if len(refs) > 3:
+            raise ValueError("max 3 reference images (repeat multipart field 'image')")
         if not prompt:
             raise ValueError("prompt (instruction) is required")
-        pid, seed, steps, _ = self._common(fields)  # size игнорируется: latent = размер референса
+        pid, seed, steps, _ = self._common(fields)  # size игнорируется: latent = размер первого референса
         p = profile_params(pid)
         steps = steps or p["steps"]
         s = seed if seed is not None else int.from_bytes(os.urandom(6), "big")
-        name = edit(prompt, s, steps, p["cfg"], p["dit"], filename, image, f"api/edit-{time.time_ns()}")
+        name = edit(prompt, s, steps, p["cfg"], p["dit"], refs, f"api/edit-{time.time_ns()}")
         self._emit([name], pid, t0, seed=s, steps=steps)
 
 

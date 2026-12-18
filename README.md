@@ -81,13 +81,15 @@ smoke-генерацию и устанавливает автостарт (syste
 
 ```sh
 ./arcctl gen "prompt" [--profile P] [--out F] [--steps N] [--seed N] [--size WxH]
-./arcctl edit <image> "instruction" [--profile P] [--out F] [--steps N] [--seed N]
+./arcctl edit <image> [image2 image3] "instruction" [--profile P] [--out F] [--steps N] [--seed N]
 ```
 
 `gen`/`edit` работают через шлюз живого стека сами по себе его не запускают
 (старт — минуты, всегда явный шаг). Результат — в `--out` (по умолчанию
 `.data/output/`), resolved seed/steps печатаются обратно. `edit` принимает
-png/jpg/webp; размер результата = размер референса. `--profile` выбирает
+png/jpg/webp и **1..3 референсов** (повторяйте позиционный аргумент; размер
+результата = размер первого, остальные модель видит целиком как референсы).
+`--profile` выбирает
 модель запроса (`qwen21-int8` — turbo, `qwen21-base-int8` — база) без
 остановки стека — движок сам подменит веса.
 

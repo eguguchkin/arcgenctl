@@ -48,14 +48,27 @@ assert (u["width"], u["height"]) == (64, 40), (u["width"], u["height"])
 assert d["11"]["inputs"]["latent_image"] == [ups[0], 0]
 EOF
 
-step "wf builder: edit — dotted key images.image_1, LoadImage, resolution 0"
+step "wf builder: edit 1 ref — dotted key images.image_1, LoadImage, resolution 0"
 python3 core/py/qwen_wf.py edit --prompt "t" --seed 2 --image "x.png" > /tmp/wf_edit.json 2>/dev/null
 python3 - <<'EOF' && ok || bad
 import json
 d = json.load(open("/tmp/wf_edit.json"))["prompt"]
 assert d["4"]["inputs"]["resolution"] == 0
-assert d["4"]["inputs"]["images.image_1"] == ["0", 0]
-assert d["0"]["class_type"] == "LoadImage"
+assert d["4"]["inputs"]["images.image_1"] == ["14", 0]
+assert d["14"]["class_type"] == "LoadImage" and d["14"]["inputs"]["image"] == "x.png"
+EOF
+
+step "wf builder: edit 3 refs — images.image_1..3, latent от первого референса"
+python3 core/py/qwen_wf.py edit --prompt "t" --seed 2 --image a.png --image b.png --image c.png > /tmp/wf_edit3.json 2>/dev/null
+python3 - <<'EOF' && ok || bad
+import json
+d = json.load(open("/tmp/wf_edit3.json"))["prompt"]
+ins = d["4"]["inputs"]
+for i, f in ((1, "a.png"), (2, "b.png"), (3, "c.png")):
+    assert ins[f"images.image_{i}"] == [str(13 + i), 0], i
+    assert d[str(13 + i)]["inputs"]["image"] == f
+assert "images.image_4" not in ins
+assert d["11"]["inputs"]["latent_image"] == ["4", 2]  # размер = первый референс (узел)
 EOF
 
 echo

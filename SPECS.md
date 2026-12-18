@@ -70,7 +70,7 @@
 **Шлюз** (stdlib; `model` = id профиля, неизвестный → 400; без `model` — `ARC_DEFAULT_MODEL`, он же профиль активного `start`):
 - `GET /v1/models` — список профилей;
 - `POST /v1/images/generations` — `{prompt, model?, size "WxH"?, n 1..8?, seed?, steps?}` → `{created, model, data:[{b64_json, url}], usage:{total_seconds}, seed, steps}`; ответ всегда содержит и `b64_json`, и `url`;
-- `POST /v1/images/edits` и `POST /v1/images/variations` — multipart `image` (png/jpg/webp) + `prompt`-инструкция (+ `model?`, `seed?`, `steps?`); `size` игнорируется — латент = размер референса;
+- `POST /v1/images/edits` и `POST /v1/images/variations` — multipart: `image` — **повторяемое поле, 1..3 референсов** (порядок = порядок частей; латент = размер первого) + `prompt`-инструкция (+ `model?`, `seed?`, `steps?`); `size` игнорируется;
 - `GET /v1/health` — passthrough `{system_stats, queue}` движка;
 - `GET /v1/files/<name>` — раздача результата (png);
 - файл результата пишет движок (SaveImage → `.data/output/api/`); шлюз своей копии не создаёт и `/view` не вызывает — отдаёт файл движка;

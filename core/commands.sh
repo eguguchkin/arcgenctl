@@ -285,8 +285,9 @@ print(json.dumps(d))' "$prompt" "$model" "$steps" "$seed" "$size")
 }
 
 cmd_edit() {
-  local usage='usage: arcctl edit <image> "instruction" [--profile P] [--out F] [--steps N] [--seed N]'
-  local image="" prompt="" want_profile="" out="" steps="" seed=""
+  local usage='usage: arcctl edit <image> [image2 image3] "instruction" [--profile P] [--out F] [--steps N] [--seed N]'
+  local -a pos=()
+  local prompt="" want_profile="" out="" steps="" seed="" a
   while [ $# -gt 0 ]; do
     case "$1" in
     --profile) [ $# -ge 2 ] || die "$usage"; want_profile="$2"; shift 2 ;;
@@ -294,36 +295,49 @@ cmd_edit() {
     --steps) [ $# -ge 2 ] || die "$usage"; steps="$2"; isint "$steps" || die "edit: --steps is not a number"; shift 2 ;;
     --seed) [ $# -ge 2 ] || die "$usage"; seed="$2"; isint "$seed" || die "edit: --seed is not a number"; shift 2 ;;
     -*) die "edit: unknown flag '$1' — $usage" ;;
-    *) if [ -z "$image" ]; then image="$1"; elif [ -z "$prompt" ]; then prompt="$1"; else die "$usage"; fi; shift ;;
+    *) pos+=("$1"); shift ;;
     esac
   done
-  [ -n "$image" ] && [ -n "$prompt" ] || die "$usage"
-  [ -f "$image" ] && [ -s "$image" ] || die "edit: image missing/empty: '$image'"
-  local magic mime
-  magic=$(head -c 12 "$image" | od -An -tx1 | tr -d ' \n')
-  case "$magic" in
-  89504e47*) mime="image/png" ;;
-  ffd8ff*) mime="image/jpeg" ;;
-  52494646????????57454250) mime="image/webp" ;;
-  *) die "edit: '$image' не png/jpg/webp" ;;
-  esac
+  [ ${#pos[@]} -ge 2 ] || die "$usage"
+  prompt="${pos[${#pos[@]}-1]}"
+  [ ${#pos[@]} -le 4 ] || die "edit: max 3 референса — $usage"
+  local -a imgs=()
+  for a in "${pos[@]:0:${#pos[@]}-1}"; do imgs+=("$a"); done
+  [ -n "$prompt" ] || die "$usage"
+  local img mime
+  local -a args=()
+  local tmp="$OUTPUT_DIR/.edit-$$" # стадии файлов: probe видит $OUTPUT_DIR как /data/output
+  mkdir -p "$tmp"
+  local i=0
+  for img in "${imgs[@]}"; do
+    [ -f "$img" ] && [ -s "$img" ] || { rm -rf "$tmp"; die "edit: image missing/empty: '$img'"; }
+    local magic
+    magic=$(head -c 12 "$img" | od -An -tx1 | tr -d ' \n')
+    case "$magic" in
+    89504e47*) mime="image/png" ;;
+    ffd8ff*) mime="image/jpeg" ;;
+    52494646????????57454250) mime="image/webp" ;;
+    *) rm -rf "$tmp"; die "edit: '$img' не png/jpg/webp" ;;
+    esac
+    i=$((i+1))
+    cp "$img" "$tmp/ref-$i"
+    args+=(-F "image=@/data/output/.edit-$$/ref-$i;filename=$(basename "$img");type=$mime")
+  done
   local model="${want_profile:-$(actual_profile)}"
   load_profile "$model" # ARC_PROBE/ARC_CONTAINER + валидация id
   probe_ensure
   _require_gateway
   [ -n "$out" ] || out="$OUTPUT_DIR/edit-$(ts).png"
   mkdir -p "$(dirname "$out")"
-
-  local args=(-F "image=@-;filename=$(basename "$image");type=$mime" -F "model=$model"
-    --form-string "prompt=$prompt")
+  args+=(-F "model=$model" --form-string "prompt=$prompt")
   [ -n "$steps" ] && args+=(-F "steps=$steps")
   [ -n "$seed" ] && args+=(-F "seed=$seed")
   local t0 dt resp seed_steps
   t0=$(date +%s)
-  resp=$("$PODMAN" exec -i "$ARC_PROBE" curl -s --max-time 960 -X POST \
-    "http://127.0.0.1:$(gw_port)/v1/images/edits" "${args[@]}" < "$image" 2>/dev/null) ||
-    die "шлюз недоступен ($ARC_PROBE) — arcctl status"
-  [ -n "$resp" ] || die "пустой ответ шлюза — стек жив? (arcctl status)"
+  resp=$("$PODMAN" exec "$ARC_PROBE" curl -s --max-time 960 -X POST \
+    "http://127.0.0.1:$(gw_port)/v1/images/edits" "${args[@]}" 2>/dev/null)
+  rm -rf "$tmp"
+  [ -n "$resp" ] || die "шлюз недоступен ($ARC_PROBE) — arcctl status"
   seed_steps=$(printf '%s' "$resp" | _gw_decode "$out") || die "edit failed — ошибка выше"
   dt=$(( $(date +%s) - t0 ))
   echo "done: $out ($(du -h "$out" | cut -f1))  seed=${seed_steps%% *} steps=${seed_steps##* } ${dt}s"
