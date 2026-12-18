@@ -10,6 +10,7 @@ probe_run() { # полная версия контейнера: шлюз OpenAI 
     -e ARC_ENGINE_URL="http://127.0.0.1:$eport" \
     -e ARC_DEFAULT_MODEL="$ARC_PROFILE_ID" \
     ${ARC_API_PORT:+-e ARC_API_PORT=$ARC_API_PORT} \
+    --restart on-failure:3 \
     -e ARC_FILES_DIR=/data/output/api \
     -v "$STACK_DIR:/app:ro" -v "$OUTPUT_DIR:/data/output" \
     alpine:3 sh -c 'apk add -q curl python3 && exec python3 /app/core/py/gateway.py' \
@@ -133,6 +134,7 @@ container_up() { # контейнер с pinned образом; порты/ма�
   "$PODMAN" run -d --name "$ARC_CONTAINER" \
     --label "arcgenctl.profile=$ARC_PROFILE_ID" \
     --device /dev/dri --network host --shm-size 16g \
+    --restart on-failure:5 \
     -v "$ARC_MODELS_HOST:/models/host:ro" \
     -v "$DATA_DIR/input:/data/input" \
     -v "$DATA_DIR/output:/data/output" \

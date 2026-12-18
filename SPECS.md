@@ -20,6 +20,8 @@
 
 **Движок `arcgenctl-comfyui`** (host net, порт 8188):
 - образ `intel/llm-scaler-omni:0.2.0-b3` (pinned), `--device /dev/dri`, `--shm-size 16g`; без cgroup-лимита RAM — регулятор потребления памяти только собственный ram-cache release ComfyUI (порог ~10% RAM);
+- `--restart on-failure:5` — краш/OOM-kill → podman сам поднимает (backoff), без ручного `start`; `arcctl stop` (`rm -f`) снимает политику вместе с контейнером;
+- шлюз — та же политика с `on-failure:3`;
 - аргументы ComfyUI из профиля (`$ARC_ENGINE_ARGS`): `--reserve-vram 0.8` — 800 МБ запаса VRAM под хост/десктоп (учётная поправка в решениях загрузки/выгрузки; единица аргумента — ГиБ);
 - маунты: `.data/models → /models/host:ro`, `.data/{input,output,user} → /data/*`;
 - команда: `python main.py --extra-model-paths-config /llm/configs/comfyui_host_models.yaml … --listen <bind> --port <port>`;
