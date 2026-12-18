@@ -237,10 +237,10 @@ cmd_logs() {
   local tailarg=""
   [ -n "$n" ] && tailarg="--tail $n"
   if [ -n "$follow" ]; then
-    exec "$PODMAN" logs -f $tailarg "$ARC_CONTAINER" 2>&1
+    exec "$PODMAN" logs --timestamps -f $tailarg "$ARC_CONTAINER" 2>&1
   else
     # shellcheck disable=SC2086
-    "$PODMAN" logs $tailarg "$ARC_CONTAINER" 2>&1 # stderr нужен: основной лог ComfyUI пишется в него
+    "$PODMAN" logs --timestamps $tailarg "$ARC_CONTAINER" 2>&1 # stderr нужен: основной лог ComfyUI пишется в него
   fi
 }
 
