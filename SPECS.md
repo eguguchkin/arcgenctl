@@ -61,7 +61,7 @@
 
 ## Граф генерации (`qwen_wf.py`)
 
-- **gen**: `UNETLoader(--dit)` → `QwenImage21Cache` → `CLIPLoader(type=qwen_image)` → `TextEncodeQwenImage` → `RandomNoise`/`CFGGuider`/`KSamplerSelect`/`BasicScheduler` → `SamplerCustomAdvanced` → `VAEDecode` → `SaveImage`. Латент — encode (квадрат) или `LatentUpscale` нулями (неквадрат, `_res` округление к 32).
+- **gen**: `UNETLoader(--dit)` → `QwenImage21Cache` → `CLIPLoader(type=qwen_image)` → `TextEncodeQwenImage` → `RandomNoise`/`CFGGuider`/`KSamplerSelect`/`BasicScheduler` → `SamplerCustomAdvanced` → `VAEDecode` → `SaveImage`. Латент — encode (квадрат) или `LatentUpscale` нулями (неквадрат). Латент Qwen = 16 px на ячейку (VAE 8× × 2×2 pixel-shuffle), а `LatentUpscale` принимает пиксели и сам делит на 8 — ему подаётся `(w//16)*8`, после `//8` латент = `w//16×h//16`. Факт (live, ComfyUI 0.45.0): gen 1024x640 → PNG ровно 1024x640; фактический размер = запрошенный, округлённый вниз до кратного 16 (шаг латентной сетки).
 - **edit**: то же + `LoadImage` → `TextEncodeQwenImage21` с `images.image_1` (dotted-ключ: autogrow-входы v3-нод через legacy `POST /prompt` передаются ключом-путём) и `resolution 0` — выходной латент = размер референса.
 
 ## HTTP API

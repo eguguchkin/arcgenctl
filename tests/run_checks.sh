@@ -36,7 +36,7 @@ assert d["11"]["inputs"]["latent_image"] == ["4", 2]  # квадрат: лате
 assert d["9"]["inputs"]["steps"] == 8
 EOF
 
-step "wf builder: gen 1024x640 → LatentUpscale 64x40 → sampler"
+step "wf builder: gen 1024x640 → LatentUpscale 512x320 (пиксели, //8 → латент 64x40) → sampler"
 python3 core/py/qwen_wf.py gen --prompt "t" --seed 1 --w 1024 --h 640 > /tmp/wf_ns.json 2>/dev/null
 python3 - <<'EOF' && ok || bad
 import json
@@ -44,7 +44,7 @@ d = json.load(open("/tmp/wf_ns.json"))["prompt"]
 ups = [k for k, v in d.items() if v["class_type"] == "LatentUpscale"]
 assert len(ups) == 1, ups
 u = d[ups[0]]["inputs"]
-assert (u["width"], u["height"]) == (64, 40), (u["width"], u["height"])
+assert (u["width"], u["height"]) == (512, 320), (u["width"], u["height"])  # (w//16)*8: узел сам //8 → латент 64x40
 assert d["11"]["inputs"]["latent_image"] == [ups[0], 0]
 EOF
 

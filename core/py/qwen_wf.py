@@ -4,7 +4,8 @@
 gen:  UNETLoader → QwenImage21Cache → CLIPLoader → TextEncodeQwenImage21 →
       RandomNoise/CFGGuider/KSamplerSelect/BasicScheduler → SamplerCustomAdvanced →
       VAEDecode → SaveImage. Latent: узел encode (квадрат) или LatentUpscale-нулей
-      (неквадрат) — пустой латент это нули, апскейл нулей остаётся нулями.
+      (неквадрат; вход в пикселях (w//16)*8 — узел сам делит на 8, латент = 16 px/ячейка).
+      Пустой латент это нули, апскейл нулей остаётся нулями.
 edit: то же + LoadImage на каждый референс → images.image_N узла TextEncodeQwenImage21
       (до 16 слотов узла; шлюз ограничивает 1..3). Латент создаётся размером ПЕРВОГО
       референса (resolution — каждый референс приводится к ~resolution² с сохранением
@@ -45,9 +46,11 @@ def build_gen(args):
     wf["7"]["inputs"]["negative"] = ["4", 1]
     latent = ["4", 2]  # квадрат _res×_res; при w==h это ровно w//16×h//16
     if args.w != args.h:
+        # LatentUpscale принимает ПИКСЕЛИ и внутри делит на 8 (SD-наследие),
+        # а латент Qwen = 16 px на ячейку: подаём (w//16)*8 → после //8 латент w//16×h//16.
         wf["10"] = {"class_type": "LatentUpscale", "inputs": {
             "samples": ["4", 2], "upscale_method": "nearest-exact",
-            "width": args.w // 16, "height": args.h // 16, "crop": "disabled"}}
+            "width": args.w // 16 * 8, "height": args.h // 16 * 8, "crop": "disabled"}}
         latent = ["10", 0]
     wf["11"]["inputs"]["latent_image"] = latent
     return wf
